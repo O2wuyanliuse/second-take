@@ -152,12 +152,6 @@
       "anchor": "'4k':   {'1:1':[2880,2880], '16:9':[3840,2160]"
     },
     {
-      "file": ".github/release_notes/v1.1.0.md",
-      "line": 12,
-      "category": "config与出口默认",
-      "anchor": "老项目没有画幅设置，会按 16:9 读"
-    },
-    {
       "file": "templates/镜头提示词样张.md",
       "line": 18,
       "category": "提示词示例",

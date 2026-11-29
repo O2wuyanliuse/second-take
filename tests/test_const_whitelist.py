@@ -109,3 +109,20 @@ def test_gate_skips_const_without_profile_entry(tmp_path):
     prof.write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
     p = run(REPO, "gate/_gate.py", "--profile", str(prof), "--each")
     assert "⏭ 旧常量残留（_const.py）" in p.stdout, p.stdout[-800:]
+
+def test_whitelist_files_all_in_package():
+    """R-3：白名单每条 file 必须真进用户包。
+
+    登记了不随包的文件（如只留在仓库的发版说明），用户解压后 git init 跑门禁，
+    _const 会因「文件不在」报 W2 悬空＝开箱红。复用打包侧的清单装载，不另写解析。
+    """
+    spec = importlib.util.spec_from_file_location("st_bpp", REPO / "tools" / "build_public_package.py")
+    bpp = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(bpp)
+    inc, exc = bpp.load_manifest(REPO / "publish_manifest.txt")
+    packed = {f for f in bpp.tracked("git", REPO)
+              if any(p.match(f) for p in inc) and not any(p.match(f) for p in exc)}
+    wl = json.loads((REPO / "gate" / "_const_whitelist.json").read_text(encoding="utf-8"))
+    missing = [e["file"] for e in wl["entries"] if e["file"] not in packed]
+    assert not missing, "白名单登记了不随包的文件：" + "、".join(missing)
+
