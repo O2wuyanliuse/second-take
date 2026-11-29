@@ -133,9 +133,13 @@ def test_07_skeleton_unchanged():
 
 
 def test_new_files_no_red_strings():
+    raw = os.environ.get("ST_RED_STRINGS", "")
     red = _red_strings()
     if not red:
-        pytest.skip("未注入红串清单，维护侧用 ST_RED_STRINGS 跑")
+        if not raw.strip():
+            pytest.skip("未注入红串清单，维护侧用 ST_RED_STRINGS 跑")
+        # R12-4：secret 非空但全注释/纯空白（无有效词）＝没查成，不许 skip 当通过。
+        raise AssertionError("ST_RED_STRINGS 非空但无有效词（全注释/纯空白）——红串机查没查成，不算通过")
     hits = _scan_paths([SKELETON, SAMPLE], red)
     assert not hits, hits
 
@@ -187,6 +191,19 @@ def test_red_strings_empty_skips(monkeypatch):
         test_new_files_no_red_strings()
 
 
+def test_red_strings_all_comments_fails(monkeypatch):
+    """R12-4：有 ST_RED_STRINGS 但全注释/纯空白（无有效词）→ 不许 skip，必须 fail（不算通过）。
+    变异：真用例还原无条件 skip→这里把 skip 转成 fail→红（skip 不算通过）。"""
+    monkeypatch.setenv("ST_RED_STRINGS", "# 全是注释\n#\n   \n")
+    try:
+        test_new_files_no_red_strings()
+    except AssertionError:
+        return                                   # 正确：非空但无有效词→fail
+    except pytest.skip.Exception:
+        pytest.fail("R12-4：全注释/纯空白 secret 被当成 skip——须 fail，skip 不算通过")
+    pytest.fail("R12-4：全注释/纯空白 secret 竟判绿——须 fail")
+
+
 def test_red_strings_skips_comments(monkeypatch):
     """审码 R-1：# 开头是注释行，跳过；裸 # 分隔行也跳过，不当 1 字红串。"""
     monkeypatch.setenv("ST_RED_STRINGS", "# 说明\n假词甲\n#\n假词乙\n")
@@ -206,3 +223,5 @@ def test_ci_red_string_step_fails_on_empty_secret():
     assert "ST_RED_STRINGS: ${{ secrets.PUBLIC_DENYLIST }}" in ci, "⑦ 须从 secret 注入红串"
     assert '[ -z "$ST_RED_STRINGS" ]' in ci, "⑦ 须查空表"
     assert "红串机查没查成，不算通过" in ci, "⑦ 空表须 ::error:: 不算通过"
+    assert "全注释/纯空白" in ci, "⑦ 须堵全注释/纯空白 secret（R12-4）"
+    assert "无有效词" in ci, "⑦ 全注释守卫须明说无有效词不算通过（R12-4）"
