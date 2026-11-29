@@ -9,6 +9,7 @@ from helpers import REPO
 
 
 def _read(rel):
+    # 故意重复：各用例文件自读真仓文本，短读函数就地定义免跨件耦合
     return (REPO / rel).read_text(encoding="utf-8")
 
 
