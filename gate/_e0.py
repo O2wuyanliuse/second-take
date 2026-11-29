@@ -1,16 +1,17 @@
 # -*- coding: utf-8 -*-
-"""_e0.py · 投喂登记（E0·1–E0·3）有没有做过
+"""_e0.py · 投喂登记（E0·1–E0·3）有没有做过 ＋ 画幅问一次
 
 退出码（与全库同语义）
     0 ＝ 三样齐、有数据行
     1 ＝ 有 `00_原著/` 但台账缺、或三样缺、或没有数据行  ← 阻断：分格/定调不许开始
     2 ＝ 还没有 `00_原著/`  ← 提示（本库是方法仓，或项目还没建档）。**提示不是通过。**
+画幅问是信息性的，不改上面的 rc；选项与默认值来自 tools/_config.py。
 
 用法
-    python gate/_e0.py            # 查本仓库
-    python gate/_e0.py --gate     # 同上（门禁调用口径，输出更短）
+    python gate/_e0.py            # 查本仓库（含画幅问）
+    python gate/_e0.py --gate     # 门禁调用口径，输出更短
     python gate/_e0.py --self     # 自测：五种形态，全在内存里造，不写盘
-
+    python gate/_e0.py --set-aspect <选项>   # 把画幅写进 config.local.json
 完整说明（维护仓，不随包）：docs/maintain/代码内长文档/gate/_e0.py.md
 """
 
@@ -27,6 +28,12 @@ for _s in (sys.stdout, sys.stderr):
         _s.reconfigure(encoding="utf-8", errors="replace")
     except Exception:  # noqa: BLE001
         pass  # 吞：输出流不支持 reconfigure 时保留原编码，不让输出配置阻断检查。
+
+sys.path.insert(0, os.path.join(ROOT, "tools"))
+try:
+    import _config
+except ImportError:
+    _config = None  # 吞：出口不在时画幅问降级为提示，不让 E0 闸因缺件崩掉。
 
 # 三样要素的识别词。**只认这些词，不认列序**——各项目表头写法不同，绑列序等于绑项目。
 RE_WHERE = re.compile(r"原文.{0,6}(在哪|位置|来源|出处)|文件路径|投喂来源")
@@ -157,9 +164,55 @@ def selftest():
     return 1 if bad else 0
 
 
+def aspect_lines(root):
+    """画幅一问（信息性，不改 E0 的 rc）。返回要打印的行。"""
+    if _config is None:
+        return ["⚠ 画幅出口不在（tools/_config.py），这一问先跳过，补上出口再问"]
+    try:
+        data = _config.load_config(root)
+    except ValueError as exc:
+        return ["✗ %s——先修好 config 再谈画幅" % exc]
+    if _config.ASPECT_KEY in data:
+        try:
+            _w, _h, label = _config.parse_aspect(data[_config.ASPECT_KEY])
+        except ValueError as exc:
+            return ["✗ %s——改 config.local.json 的画幅键，或跑 --set-aspect" % exc]
+        ws = str(data.get("workspace_root") or "workspace")
+        outdir = os.path.join(root, ws, "output")
+        busy = os.path.isdir(outdir) and next(os.scandir(outdir), None) is not None
+        if busy:
+            return ["[画幅] 已设 %s；workspace/output 已有产出——不再问。换画幅＝新项目。" % label]
+        return ["[画幅] 已设 %s（还没产出，仍可改；一旦出片，换画幅＝新项目）" % label]
+    opts = "／".join(_config.ASPECT_CHOICES)
+    return [
+        "[画幅] 未设。进 E0 先问这一样：画幅选哪个？%s（默认 %s，推荐）" % (opts, _config.DEFAULT_ASPECT),
+        "   · 选后写 config：python gate/_e0.py --set-aspect <选项>；之后不再问。",
+    ]
+
+
+def set_aspect_cli():
+    """--set-aspect <选项>：把画幅写进 config.local.json。非法值 rc=1。"""
+    if _config is None:
+        print("✗ 画幅出口不在（tools/_config.py），写不了画幅")
+        return 1
+    i = sys.argv.index("--set-aspect")
+    if i + 1 >= len(sys.argv):
+        print("✗ --set-aspect 后面要跟选项（%s）" % "／".join(_config.ASPECT_CHOICES))
+        return 1
+    try:
+        _w, _h, label = _config.set_aspect(ROOT, sys.argv[i + 1])
+    except ValueError as exc:
+        print("✗ %s" % exc)
+        return 1
+    print("✅ 画幅已写进 config.local.json：%s" % label)
+    return 0
+
+
 def main():
     if "--self" in sys.argv:
         return selftest()
+    if "--set-aspect" in sys.argv:
+        return set_aspect_cli()
 
     gdir = os.path.join(ROOT, "00_原著")
     rc, msg, extra = judge(gdir)
@@ -175,6 +228,9 @@ def main():
     else:
         for line in extra[:1]:
             print("   · %s" % line)
+    alines = aspect_lines(ROOT)
+    for line in (alines[:1] if "--gate" in sys.argv else alines):
+        print(line)
     return rc
 
 

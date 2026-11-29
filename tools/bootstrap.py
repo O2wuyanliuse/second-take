@@ -170,18 +170,25 @@ def run_init(root):
     if root.is_dir() and not any(True for _ in [1]):
         pass
 
+    import _config
+
     if CONFIG_LOCAL.exists():
-        say("[3/6] 配置文件已存在, 不动: %s" % CONFIG_LOCAL.name)
+        if _config.ensure_aspect(REPO):
+            say("[3/6] 配置文件已存在, 补上缺的画幅键(默认值): %s" % CONFIG_LOCAL.name)
+        else:
+            say("[3/6] 配置文件已存在, 不动: %s" % CONFIG_LOCAL.name)
     elif CONFIG_EXAMPLE.exists():
         data = json.loads(CONFIG_EXAMPLE.read_text(encoding="utf-8"))
         data.setdefault("workspace_root", "workspace")
+        data.setdefault(_config.ASPECT_KEY, _config.DEFAULT_ASPECT)
         CONFIG_LOCAL.write_text(
             json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
         )
         say("[3/6] 已生成配置文件: %s (来自 config.example.json)" % CONFIG_LOCAL.name)
     else:
         CONFIG_LOCAL.write_text(
-            json.dumps({"workspace_root": "workspace"}, ensure_ascii=False, indent=2) + "\n",
+            json.dumps({"workspace_root": "workspace", _config.ASPECT_KEY: _config.DEFAULT_ASPECT},
+                       ensure_ascii=False, indent=2) + "\n",
             encoding="utf-8",
         )
         say("[3/6] 没有 config.example.json, 已写最小配置: %s" % CONFIG_LOCAL.name)

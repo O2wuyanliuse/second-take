@@ -1,0 +1,123 @@
+# -*- coding: utf-8 -*-
+"""画幅配置出口：缺键明说、非法值红、读取点只许一处。
+
+比例字面量一律从 tools/_config.py 的常量取——用例自己不许成为
+gate/_const.py 普查的新命中（它扫全库，测试代码也在内）。
+"""
+
+import json
+import re
+import sys
+
+from helpers import REPO, copy_into, run, write
+
+sys.path.insert(0, str(REPO / "tools"))
+import _config  # noqa: E402
+
+
+def test_missing_key_prints_default(sandbox):
+    copy_into(sandbox, "tools/_config.py")
+    r = run(sandbox, "tools/_config.py")
+    assert r.returncode == 0
+    assert ("未设画幅，按 %s" % _config.DEFAULT_ASPECT) in r.stdout
+
+
+def test_invalid_value_is_red(sandbox):
+    copy_into(sandbox, "tools/_config.py")
+    write(sandbox, "config.local.json", '{"%s": "16:0"}\n' % _config.ASPECT_KEY)
+    r = run(sandbox, "tools/_config.py")
+    assert r.returncode == 1
+    assert "画幅值非法" in r.stdout
+
+
+def test_non_numeric_value_is_red(sandbox):
+    copy_into(sandbox, "tools/_config.py")
+    write(sandbox, "config.local.json", '{"%s": "横屏"}\n' % _config.ASPECT_KEY)
+    r = run(sandbox, "tools/_config.py")
+    assert r.returncode == 1
+    assert "画幅值非法" in r.stdout
+
+
+def test_valid_choice_reads_back(sandbox):
+    copy_into(sandbox, "tools/_config.py")
+    pick = _config.ASPECT_CHOICES[1]
+    write(sandbox, "config.local.json", '{"%s": "%s"}\n' % (_config.ASPECT_KEY, pick))
+    r = run(sandbox, "tools/_config.py")
+    assert r.returncode == 0
+    assert pick in r.stdout
+    assert "未设画幅" not in r.stdout
+
+
+def test_read_point_is_single():
+    """读取点 grep=1：tools/ 与 gate/ 源码里，带引号的键名只出现在 _config.py。"""
+    pat = re.compile(r"""["']""" + _config.ASPECT_KEY + r"""["']""")
+    hits = []
+    for sub in ("tools", "gate"):
+        for p in sorted((REPO / sub).rglob("*.py")):
+            for i, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1):
+                if pat.search(line):
+                    hits.append((p.relative_to(REPO).as_posix(), i))
+    assert len(hits) == 1, hits
+    assert hits[0][0] == "tools/_config.py", hits
+
+
+def _e0(sandbox):
+    copy_into(sandbox, "gate/_e0.py", "tools/_config.py")
+
+
+def test_e0_asks_aspect_when_unset(sandbox):
+    _e0(sandbox)
+    r = run(sandbox, "gate/_e0.py")
+    assert r.returncode == 2  # 沙箱无 00_原著：提示档不变，画幅问不改 rc
+    assert "[画幅] 未设" in r.stdout
+    assert _config.DEFAULT_ASPECT in r.stdout
+
+
+def test_e0_set_aspect_writes_config(sandbox):
+    _e0(sandbox)
+    pick = _config.ASPECT_CHOICES[1]
+    r = run(sandbox, "gate/_e0.py", "--set-aspect", pick)
+    assert r.returncode == 0, r.stdout + r.stderr
+    data = json.loads((sandbox / "config.local.json").read_text(encoding="utf-8"))
+    assert data[_config.ASPECT_KEY] == pick
+    r2 = run(sandbox, "gate/_e0.py")
+    assert ("[画幅] 已设 %s" % pick) in r2.stdout
+
+
+def test_e0_invalid_set_aspect_is_red(sandbox):
+    _e0(sandbox)
+    r = run(sandbox, "gate/_e0.py", "--set-aspect", "16:0")
+    assert r.returncode == 1
+    assert "画幅值非法" in r.stdout
+
+
+def test_e0_skips_question_once_output_exists(sandbox):
+    _e0(sandbox)
+    run(sandbox, "gate/_e0.py", "--set-aspect", _config.DEFAULT_ASPECT)
+    write(sandbox, "workspace/output/a.png", "x")
+    r = run(sandbox, "gate/_e0.py")
+    assert "不再问" in r.stdout
+    assert "换画幅＝新项目" in r.stdout
+
+
+def test_bootstrap_fills_missing_key(sandbox):
+    copy_into(sandbox, "tools/bootstrap.py", "tools/_config.py", "config.example.json")
+    write(sandbox, "config.local.json", '{"workspace_root": "workspace"}\n')
+    r = run(sandbox, "tools/bootstrap.py")
+    assert r.returncode == 0, r.stdout + r.stderr
+    data = json.loads((sandbox / "config.local.json").read_text(encoding="utf-8"))
+    assert data[_config.ASPECT_KEY] == _config.DEFAULT_ASPECT
+    assert data["workspace_root"] == "workspace"
+    assert "补上缺的画幅键" in r.stdout
+
+
+def test_bootstrap_keeps_existing_aspect_bytes(sandbox):
+    copy_into(sandbox, "tools/bootstrap.py", "tools/_config.py", "config.example.json")
+    pick = _config.ASPECT_CHOICES[1]
+    write(sandbox, "config.local.json",
+          '{"workspace_root": "workspace", "%s": "%s"}\n' % (_config.ASPECT_KEY, pick))
+    before = (sandbox / "config.local.json").read_bytes()
+    r = run(sandbox, "tools/bootstrap.py")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert (sandbox / "config.local.json").read_bytes() == before
+    assert "已存在, 不动" in r.stdout

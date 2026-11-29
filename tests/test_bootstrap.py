@@ -5,7 +5,7 @@ from helpers import copy_into, git, run, write
 
 
 def bootstrap(sandbox):
-    copy_into(sandbox, "tools/bootstrap.py", "config.example.json")
+    copy_into(sandbox, "tools/bootstrap.py", "tools/_config.py", "config.example.json")
 
 
 def test_empty_repo_is_not_ready(sandbox):
