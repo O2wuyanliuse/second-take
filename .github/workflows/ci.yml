@@ -107,6 +107,13 @@ jobs:
         run: python tools/check_bilingual.py
       # ⑦ 用例测的是「检查器还有没有牙」：无词表给不给绿、断链报不报、双写会不会被
       #    下一条提交的免责标签顶掉。改判据的人先在这里红，别等发布那天红。
+      # ⑦ 的红串机查靠 secret 注入；fork PR 拿不到 secret＝空表→相关用例 skip。
+      #    跳过≠通过，照 ⑤ 的口径在 summary 里明说这一项没查成。
+      - name: ⑦ 说明（fork PR 拿不到 secret，红串机查会空转）
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
+        run: |
+          echo "⑦ 用例：红串机查**没查成**——fork 来的 PR 拿不到本仓 secret，注入为空表，相关用例 skip。" >> "$GITHUB_STEP_SUMMARY"
+          echo "skip 不是通过；其余检查器用例照常跑。词表本身不在仓库里，fork 侧也没有。" >> "$GITHUB_STEP_SUMMARY"
       - name: ⑦ 用例（测本库的检查器）
         env:
           ST_RED_STRINGS: ${{ secrets.PUBLIC_DENYLIST }}

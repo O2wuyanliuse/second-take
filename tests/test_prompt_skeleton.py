@@ -48,7 +48,23 @@ def _skeleton_slots():
 
 def _red_strings():
     raw = os.environ.get("ST_RED_STRINGS", "")
-    return [s for s in re.split(r"[|\n]+", raw) if s]
+    return [s for s in (x.strip() for x in re.split(r"[|\r\n]+", raw)) if s]
+
+
+def _scan_paths(paths, red):
+    """扫 paths 每个文件，命中只报「文件名＋序号＋词长＋sha256 前 8 位」，不印词本身。
+
+    词表从 secret 注入，公开仓 Actions 日志谁都能看——把词打进断言消息等于换个
+    出口自泄一次（R-9①-1）。这里只给可定位、不可还原的指纹。
+    """
+    reports = []
+    for f in paths:
+        text = f.read_text(encoding="utf-8")
+        for i, w in enumerate(red):
+            if w in text:
+                digest = hashlib.sha256(w.encode("utf-8")).hexdigest()[:8]
+                reports.append("%s#%d(len=%d,sha=%s)" % (f.name, i, len(w), digest))
+    return reports
 
 
 def test_seven_slots_order_consistent():
@@ -118,20 +134,42 @@ def test_new_files_no_red_strings():
     red = _red_strings()
     if not red:
         pytest.skip("未注入红串清单，维护侧用 ST_RED_STRINGS 跑")
-    for f in (SKELETON, SAMPLE):
-        text = f.read_text(encoding="utf-8")
-        hit = [w for w in red if w in text]
-        assert not hit, (f.name, hit)
+    hits = _scan_paths([SKELETON, SAMPLE], red)
+    assert not hits, hits
 
 
-@pytest.mark.parametrize("raw", ["景别与机位|运镜", "景别与机位\n运镜", "景别与机位|运镜\n光与时"])
-def test_red_strings_injection_scans(monkeypatch, raw):
-    """R-8a：竖线／换行／混合三种注入都要解析得到，并扫得出文件里真有的词。"""
+@pytest.mark.parametrize(
+    "raw",
+    ["假词甲|假词乙", "假词甲\n假词乙", "假词甲|假词乙\n假词丙", "假词甲\r\n假词乙"],
+)
+def test_red_strings_injection_scans(monkeypatch, tmp_path, raw):
+    """R-9②.7/①-2：竖线／换行／混合／CRLF 注入都解析得到，词尾不带回车符。
+
+    用 tmp_path 造含假词的文件测扫描，不碰真实骨架／样张——改槽名不该让这条红。
+    """
     monkeypatch.setenv("ST_RED_STRINGS", raw)
     red = _red_strings()
-    assert "景别与机位" in red and "运镜" in red
-    with pytest.raises(AssertionError):
-        test_new_files_no_red_strings()
+    assert "假词甲" in red and "假词乙" in red
+    assert all("\r" not in w and w == w.strip() for w in red)
+    p = tmp_path / "fake.md"
+    p.write_text("正文含假词甲在内", encoding="utf-8")
+    hits = _scan_paths([p], red)
+    assert hits and "fake.md" in hits[0]
+
+
+def test_scan_message_hides_word(tmp_path):
+    """R-9①-1：命中消息只印文件名＋序号＋词长＋sha8，不许印词本身（公开日志谁都能看）。"""
+    fake = "样本假词甲乙丙"
+    p = tmp_path / "leak.md"
+    p.write_text("前缀" + fake + "后缀", encoding="utf-8")
+    hits = _scan_paths([p], [fake])
+    with pytest.raises(AssertionError) as ei:
+        assert not hits, hits
+    msg = str(ei.value)
+    assert fake not in msg
+    assert "leak.md" in msg and "#0" in msg
+    assert "len=%d" % len(fake) in msg
+    assert hashlib.sha256(fake.encode("utf-8")).hexdigest()[:8] in msg
 
 
 def test_red_strings_empty_skips(monkeypatch):
