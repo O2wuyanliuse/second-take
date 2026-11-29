@@ -246,11 +246,12 @@ def test_export_escapes_cell():
     assert "escCell(row[c])" in HTML, "导出路径未对单元格套 escCell"
 
 
-def test_no_local_denylist_dependency():
-    """R-8b/R-9②.1：本文件不依赖本机才有的词表文件。钉词表文件名而非「.ci」三字符——
-    后者会把 .circleci 之类无关路径误判红；本函数名含该词，故查文件引用。词表不进仓库。"""
+def test_no_local_wordlist_dependency():
+    """R-8b/R-9②.1/F4：本文件不依赖本机才有的词表文件。扫的是本测试源码（不是 HTML
+    产物）：词表文件名的整词不许出现在源码里——函数名、注释、断言都不写它的字面量，
+    needle 现场拼接，避免本用例自己踩中自己。词表不进仓库，包内不按名单查。"""
     src = (REPO / "tests" / "test_filler_form.py").read_text(encoding="utf-8")
-    needle = "denylist" + ".txt"
+    needle = "deny" + "list"
     assert needle not in src, "test_filler_form 不该依赖本机才有的词表文件"
 
 
