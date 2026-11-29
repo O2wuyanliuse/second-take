@@ -50,6 +50,39 @@ def test_valid_choice_reads_back(sandbox):
     assert "未设画幅" not in r.stdout
 
 
+def test_load_config_bad_json_is_valueerror(sandbox):
+    """人格§六①：坏 JSON → ValueError（JSONDecodeError 是其子类），CLI rc=1 不崩。"""
+    copy_into(sandbox, "tools/_config.py")
+    write(sandbox, "config.local.json", "{oops\n")
+    with pytest.raises(ValueError):
+        _config.load_config(str(sandbox))
+    r = run(sandbox, "tools/_config.py")
+    assert r.returncode == 1
+    assert "不是合法 JSON" in r.stdout
+
+
+def test_load_config_top_array_is_valueerror(sandbox):
+    """人格§六①：顶层数组（非 dict）→ ValueError，CLI rc=1 不崩。"""
+    copy_into(sandbox, "tools/_config.py")
+    write(sandbox, "config.local.json", "[1, 2]\n")
+    with pytest.raises(ValueError):
+        _config.load_config(str(sandbox))
+    r = run(sandbox, "tools/_config.py")
+    assert r.returncode == 1
+    assert "应当是一个 JSON 对象" in r.stdout
+
+
+def test_aspect_numeric_value_is_red(sandbox):
+    """人格§六①：画幅键是数字（9216）→ parse_aspect ValueError，CLI rc=1 不崩。"""
+    copy_into(sandbox, "tools/_config.py")
+    write(sandbox, "config.local.json", '{"%s": 9216}\n' % _config.ASPECT_KEY)
+    with pytest.raises(ValueError):
+        _config.read_aspect(str(sandbox))
+    r = run(sandbox, "tools/_config.py")
+    assert r.returncode == 1
+    assert "画幅值非法" in r.stdout
+
+
 def test_parse_aspect_only_three_choices():
     """R-7-1：只许三选项；5:4 这类正整数、全角冒号都拒。R-9c ②.6：全角空格包着规范化后接受。"""
     for pick in _config.ASPECT_CHOICES:
