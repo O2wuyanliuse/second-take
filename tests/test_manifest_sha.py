@@ -141,7 +141,7 @@ def test_check_v13_subprocess_on_built_package(pkg):
     )
     out = r.stdout + r.stderr
     assert "V13" in out, out
-    assert "112 个文件 sha256 全核过" in out, out
+    assert "120 个文件 sha256 全核过" in out, out
 
 
 def test_check_v13_path_traversal_is_red(pkg):

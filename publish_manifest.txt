@@ -40,6 +40,7 @@ Agent框架/17_框架层落位与判层_v1.md
 Agent框架/18_检查器契约_v1.md
 Agent框架/19_位置视图三件套_v1.md
 Agent框架/20_成本度量_v1.md
+Agent框架/21_镜头提示词骨架_v1.md
 Agent框架/_style_fingerprint.py
 Agent框架/同步防断_v1.md
 Agent框架/失败案例集_v1.md
@@ -53,6 +54,8 @@ Agent框架/环节主线_人端串行_v1.md
 Agent框架/环节推进表_大纲建模_v1.md
 Agent框架/环节表_文字到可视化_v1.md
 Agent框架/目标参照表_v1.md
+Agent框架/[视图]调度精修填表器.html
+Agent框架/插槽挂载.md
 CHANGELOG.md
 CODE_OF_CONDUCT.md
 INDEX.md
@@ -64,6 +67,8 @@ SECURITY.md
 VERSION
 config.example.json
 docs/upgrade.md
+gate/_const.py
+gate/_const_whitelist.json
 gate/_e0.py
 gate/_gate.py
 gate/_ignore.py
@@ -71,6 +76,7 @@ gate/_links.py
 gate/_orphan.py
 gate/_pname.py
 gate/_redline.py
+gate/_slot.py
 gate/links_allow.txt
 gate_profile.json
 latest.json
@@ -110,6 +116,7 @@ templates/checks/_orphan.py
 templates/checks/checks.config.example.json
 templates/ref_roles.md
 templates/镜表示例.md
+templates/镜头提示词样张.md
 templates/start/跟进通道.md
 templates/start/常量台账.md
 tools/_keyout.py
@@ -118,6 +125,7 @@ tools/_mkview_flow.py
 tools/asset_measure.py
 # 包内 tools 脚本共享的内部模块；与同目录脚本一起用，用户面零变化。
 tools/_common.py
+tools/_config.py
 tools/bootstrap.py
 tools/doctor.py
 tools/evidence.py
