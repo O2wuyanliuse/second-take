@@ -171,6 +171,23 @@ def test_e0_aspect_lines_returns_structured_rc(sandbox):
     assert arc2 == 0, (arc2, lines2)
 
 
+def test_e0_gate_missing_config_exit_is_hint_not_green(sandbox):
+    """R12-3：真删 tools/_config.py（不只 monkeypatch）——画幅出口不在时 aspect_lines 返 rc=2，
+    --gate 下 main 须上抛 rc=2（提示不算绿）。先造合法台账＋合法画幅使基线 rc=0，再删件验 rc=2。
+    变异：main 还原 arc==2 不上抛→删件后仍 rc=0→红。"""
+    _e0(sandbox)
+    write(sandbox, "00_原著/投喂与授权台账.md",
+          "| 原文在哪 | 文体 | 与原著的关系 |\n|---|---|---|\n| 文件路径：x.txt | 正文 | 原创 |\n")
+    write(sandbox, "config.local.json",
+          '{"%s": "%s"}\n' % (_config.ASPECT_KEY, _config.DEFAULT_ASPECT))
+    base = run(sandbox, "gate/_e0.py", "--gate")
+    assert base.returncode == 0, base.stdout + base.stderr   # 台账齐＋画幅合法→绿
+    (sandbox / "tools" / "_config.py").unlink()              # 真删件（非 monkeypatch）
+    r = run(sandbox, "gate/_e0.py", "--gate")
+    assert r.returncode == 2, r.stdout + r.stderr            # 出口不在→提示档上抛，不算绿
+    assert "画幅出口不在" in r.stdout
+
+
 def test_e0_gate_block_ignores_line_prefix(monkeypatch):
     """R-11 F2／审码 R-2：--gate 阻断由结构化 rc 决定，与文案前缀无关。
 

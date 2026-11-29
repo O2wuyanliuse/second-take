@@ -5,7 +5,7 @@
     0 ＝ 三样齐、有数据行
     1 ＝ 有 `00_原著/` 但台账缺、或三样缺、或没有数据行  ← 阻断：分格/定调不许开始
     2 ＝ 还没有 `00_原著/`  ← 提示（本库是方法仓，或项目还没建档）。**提示不是通过。**
-画幅问默认信息性；--gate 口径下非法画幅计入阻断 rc=1（由 aspect_lines 返回的结构化 rc 决定，不靠文案前缀）。选项与默认值来自 tools/_config.py。
+画幅问默认信息性；--gate 口径下非法画幅计入阻断 rc=1、画幅出口不在计入提示 rc=2（都由 aspect_lines 返回的结构化 rc 决定，不靠文案前缀；提示不算绿）。选项与默认值来自 tools/_config.py。
 
 用法
     python gate/_e0.py            # 查本仓库（含画幅问）
@@ -236,8 +236,11 @@ def main():
     arc, alines = aspect_lines(ROOT)
     for line in (alines[:1] if "--gate" in sys.argv else alines):
         print(line)
-    if "--gate" in sys.argv and arc == 1:
-        rc = 1   # R-9c ②.4：阻断由 aspect_lines 的结构化 rc 决定，不靠文案前缀（与 A6 同口径）
+    if "--gate" in sys.argv:
+        if arc == 1:
+            rc = 1   # R-9c ②.4：阻断由 aspect_lines 的结构化 rc 决定，不靠文案前缀（与 A6 同口径）
+        elif arc == 2 and rc != 1:
+            rc = 2   # R12-3：画幅出口不在＝提示档（不算绿），--gate 下上抛；judge 已红(1)则留 1
     return rc
 
 
