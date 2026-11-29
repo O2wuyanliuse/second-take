@@ -285,28 +285,65 @@ def test_export_map_single_source():
     assert "RULES.export.map" in HTML, "exportRow 须真引用岛 export.map（不是死数据）"
 
 
-def test_no_local_paths_in_html():
-    """R-10/F1：填表器产物里不许出现本机私有路径（home 目录／仓库根），跑谁机器查谁路径。
+def _path_variants(p):
+    """F1/R-11b：一条私有路径的四形态，双向替换＋set 去重——原生、正斜杠、反斜杠、
+    双反斜杠（JSON 转义）。git rev-parse 在 Windows 返正斜杠，只做「反→正」单向替换
+    会让 repo 三形态同串、漏掉反斜杠原生形态，故两个方向都换。"""
+    return {p, p.replace("\\", "/"), p.replace("/", "\\"), p.replace("\\", "\\\\")}
 
-    路径运行时取（Path.home()／git rev-parse），源码不写字面量。每条路径查三形态：
-    原生分隔符、正斜杠、双反斜杠（JSON 转义后落进 HTML 的形态）。repo 取不到（非 git
-    工作树）时跳过该路径——空串 in low 恒真会假红。
-    做不到（写明不做）：8.3 短名、UNC、混合分隔符归一——需平台 API 解析短名／枚举网络
-    映射，纯字符串比对覆盖不到；产物里本就不该出现这些形态，留 CI 脱敏扫描兜。
-    """
+
+def _local_path_hits(html_text, paths):
+    """扫 html_text 里出现的私有路径形态，返回命中列表（空＝干净）。空路径跳过
+    （非 git 工作树 repo 为空时，空串 in low 恒真会假红）。"""
+    low = html_text.lower()
+    hits = []
+    for p in paths:
+        if not p:
+            continue
+        for v in _path_variants(p):
+            if v.lower() in low:
+                hits.append(v)
+    return hits
+
+
+def _repo_root():
+    """运行时取仓库根（git rev-parse --show-toplevel），源码不写字面量；取不到返空串。"""
     import subprocess
     from pathlib import Path
-    repo = subprocess.run(
+    return subprocess.run(
         ["git", "rev-parse", "--show-toplevel"],
         cwd=str(Path(__file__).resolve().parents[1]),
         capture_output=True, text=True, encoding="utf-8", errors="replace",
     ).stdout.strip()
-    low = HTML.lower()
-    for p in (str(Path.home()), repo):
-        if not p:
-            continue  # 非 git 工作树 repo 为空：空串恒在 low 里会假红，跳过该路径
-        for v in (p, p.replace("\\", "/"), p.replace("\\", "\\\\")):
-            assert v.lower() not in low, v
+
+
+def test_no_local_paths_in_html():
+    """R-10/F1/R-11b：填表器产物里不许出现本机私有路径（home 目录／仓库根），跑谁机器查谁路径。
+
+    路径运行时取（Path.home()／git rev-parse），源码不写字面量。每条路径查四形态
+    （双向替换＋set 去重）：原生分隔符、正斜杠、反斜杠、双反斜杠（JSON 转义后落进
+    HTML 的形态）。repo 取不到（非 git 工作树）时跳过该路径——空串 in low 恒真会假红。
+    做不到（写明不做）：8.3 短名、UNC、混合分隔符归一——需平台 API 解析短名／枚举网络
+    映射，纯字符串比对覆盖不到；产物里本就不该出现这些形态，留 CI 脱敏扫描兜。
+    """
+    from pathlib import Path
+    hits = _local_path_hits(HTML, [str(Path.home()), _repo_root()])
+    assert not hits, hits
+
+
+def test_local_path_scan_catches_both_separator_directions():
+    """R-11b：证明仓库根的反斜杠与正斜杠两形态都真查——把仓库根原生反斜杠形态塞进
+    HTML 必红，正斜杠形态塞进也必红。git rev-parse 在 Windows 返正斜杠，单向「反→正」
+    替换会漏掉反斜杠原生形态（HTML 真出现原生路径正是它），故两头变异都要被逮住。"""
+    import pytest
+    repo = _repo_root()
+    if not repo:
+        pytest.skip("非 git 工作树，取不到仓库根")
+    back = repo.replace("/", "\\")   # 原生反斜杠形态
+    fwd = repo.replace("\\", "/")    # 正斜杠形态
+    for form in (back, fwd):
+        injected = HTML + "\n<!-- " + form + " -->\n"
+        assert _local_path_hits(injected, [repo]), form
 
 
 def test_filler_chain_structural_closure():
