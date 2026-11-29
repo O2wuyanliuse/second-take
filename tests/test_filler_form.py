@@ -284,8 +284,9 @@ def test_export_map_single_source():
 def _path_variants(p):
     """F1/R-11b：一条私有路径的四形态，双向替换＋set 去重——原生、正斜杠、反斜杠、
     双反斜杠（JSON 转义）。git rev-parse 在 Windows 返正斜杠，只做「反→正」单向替换
-    会让 repo 三形态同串、漏掉反斜杠原生形态，故两个方向都换。"""
-    return {p, p.replace("\\", "/"), p.replace("/", "\\"), p.replace("\\", "\\\\")}
+    会让 repo 三形态同串、漏掉反斜杠原生形态，故两个方向都换。双反斜杠形态从基串派生
+    （先正→反再翻倍）：正斜杠基串直接翻倍是空操作、会漏 JSON 转义形态（R12-2）。"""
+    return {p, p.replace("\\", "/"), p.replace("/", "\\"), p.replace("/", "\\").replace("\\", "\\\\")}
 
 
 def _local_path_hits(html_text, paths):
@@ -340,6 +341,21 @@ def test_local_path_scan_catches_both_separator_directions():
     for form in (back, fwd):
         injected = HTML + "\n<!-- " + form + " -->\n"
         assert _local_path_hits(injected, [repo]), form
+
+
+def test_path_variants_double_backslash_from_forward_base():
+    """R12-2：双反斜杠（JSON 转义）形态须从基串派生——正斜杠基串（git rev-parse 在 Windows
+    返正斜杠）先转反斜杠再翻倍；旧第4形态对原生 p 直接翻倍，正斜杠基串时是空操作、漏掉
+    JSON 转义形态。合成路径避本机真名。变异：第4形态还原直接翻倍→正斜杠基串双反形态缺→红。"""
+    base = "Q:/work/demo"                   # 正斜杠基串（合成，非本机真路径）
+    win = base.replace("/", "\\")           # 反斜杠形态
+    dbl = win.replace("\\", "\\\\")         # 双反斜杠（JSON 转义）形态
+    assert dbl in _path_variants(base), dbl
+    injected = HTML + "\n<!-- " + dbl + " -->\n"
+    assert _local_path_hits(injected, [base]), dbl
+    posix = "/home/u/x"                     # POSIX 基串同理：翻倍形态须被派生
+    pdbl = posix.replace("/", "\\").replace("\\", "\\\\")
+    assert pdbl in _path_variants(posix), pdbl
 
 
 def test_filler_chain_structural_closure():
