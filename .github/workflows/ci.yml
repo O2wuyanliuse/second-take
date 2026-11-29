@@ -126,8 +126,11 @@ jobs:
               echo "::error::secret PUBLIC_DENYLIST 为空——红串机查没查成，不算通过"
               exit 1
             fi
-            # R12-4：secret 非空但全注释/纯空白（无有效词）＝红串机查没查成，同样不许静默 skip。
-            valid=$(printf '%s\n' "$ST_RED_STRINGS" | awk 'BEGIN{n=0}{sub(/\r$/,"");gsub(/^[ \t]+|[ \t]+$/,"");if($0!=""&&$0!~/^#/)n++}END{print n}')
+            # R13-4：有效词判据只留一份——直接调用例侧 _red_strings()（竖线/换行分隔、去空白、
+            #    跳 # 注释），不再用 awk 另写一套。awk 整行判 # 会把「# 说明|词甲|词乙」竖线格式
+            #    误判 0 词＝假红；纯空白 awk 拦得住但用例侧曾 skip＝假绿。两边口径必须同源。
+            #    secret 非空但全注释/纯空白（无有效词）＝红串机查没查成，同样不许静默 skip。
+            valid=$(python -c "import sys; sys.path.insert(0, 'tests'); from test_prompt_skeleton import _red_strings; print(len(_red_strings()))")
             if [ "$valid" -eq 0 ]; then
               echo "::error::secret PUBLIC_DENYLIST 全注释/纯空白，无有效词——红串机查没查成，不算通过"
               exit 1
