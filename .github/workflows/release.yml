@@ -53,6 +53,11 @@ jobs:
           echo "gate rc=$rc"
           [ "$rc" = "1" ] && exit 1
           exit 0
+      - name: 发版说明文件必须在（tag 触发，缺了早失败）
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          test -f ".github/release_notes/${GITHUB_REF_NAME}.md" || { echo "::error::缺发版说明 .github/release_notes/${GITHUB_REF_NAME}.md"; exit 1; }
       - name: 发布判据（树 + 历史 + tag）
         shell: bash
         run: |
@@ -125,11 +130,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          test -f ".github/release_notes/${{ github.ref_name }}.md" || { echo "::error::缺发版说明 .github/release_notes/${{ github.ref_name }}.md"; exit 1; }
           gh release create "${{ github.ref_name }}" \
             dist/*.zip dist/SHA256SUMS dist/*.seal.json \
             --verify-tag \
             --title "${{ github.ref_name }}" \
-            --notes "见 CHANGELOG.md（$(date -u +%Y-%m-%d)）"
+            --notes-file ".github/release_notes/${{ github.ref_name }}.md"
 
 # 还必须在 GitHub 设置里做（网页操作，脚本管不到）：
 #   Settings → Rules → Rulesets → New branch ruleset（target: master）
