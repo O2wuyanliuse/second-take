@@ -266,7 +266,12 @@ def test_export_map_single_source():
     ＝岛 export.map，exportRow 按它填、不在 JS 另写一份；三列键都在 md_columns（缺一列红）。"""
     mp = RULES["export"]["map"]
     cols = RULES["export"]["md_columns"]
-    assert set(mp) == {"镜头方案", "节奏", "机位建议（参考）"}, mp
+    # F6：钉精确配对（哪列由哪几个字段填），不只键名——改 map 配对必红
+    assert mp == {
+        "镜头方案": ["镜头运动"],
+        "节奏": ["速度", "时长"],
+        "机位建议（参考）": ["镜头起止"],
+    }, mp
     for col, srcs in mp.items():
         assert col in cols, col
         assert srcs, col
