@@ -37,6 +37,9 @@ import _ignore  # noqa: E402  扫描忽略目录的唯一来源（BUILTIN＋prof
 SELF_REL = "gate/_const.py"
 WL_REL = "gate/_const_whitelist.json"
 READ_POINT = "tools/_config.py"
+# 读取点豁免按「文件名」写死，不再认白名单锚——否则随便加一条同锚白名单就能放过第二处读取点。
+# tools/_config.py＝唯一代码读取点；config.example.json＝配置模板（数据里定义键，不是代码读取），一并豁免。
+READPOINT_EXEMPT = {"tools/_config.py", "config.example.json"}
 
 # 边界：前后不挨数字——日期时间戳（09:16 之类）不算画幅常量。
 ASPECT_RE = re.compile(r"(?<!\d)(?:16:9|9:16)(?!\d)|1920×1080|1080×1920")
@@ -86,14 +89,18 @@ def judge_core(files, entries):
         return any(e.get("file") == rel and e.get("anchor", "") in ln for e in entries)
 
     hits, uncovered, readpts = [], [], []
+    n_legal = 0
     for rel in sorted(files):
         for i, ln in enumerate(files[rel].split("\n"), 1):
             if ASPECT_RE.search(ln):
                 hits.append((rel, i, ln))
                 if not covered(rel, ln):
                     uncovered.append((rel, i, ln))
-            if QUOTED_KEY_RE.search(ln) and not covered(rel, ln):
-                readpts.append((rel, i, ln))
+            if QUOTED_KEY_RE.search(ln):
+                if rel == READ_POINT:
+                    n_legal += 1
+                elif rel not in READPOINT_EXEMPT:
+                    readpts.append((rel, i, ln))
     bad, lines = [], []
     if dangling:
         bad.append("W2 悬空条目 %d 条：%s" % (len(dangling), "；".join(dangling)))
@@ -103,10 +110,11 @@ def judge_core(files, entries):
         lines.append("写死 %s:%d ｜ %s" % (rel, i, ln.strip()[:80]))
     if uncovered:
         bad.append("白名单外写死画幅 %d 处（明细见上）" % len(uncovered))
-    if len(readpts) != 1 or readpts[0][0] != READ_POINT:
+    if readpts or n_legal != 1:
         for rel, i, ln in readpts:
             lines.append("读取点 %s:%d ｜ %s" % (rel, i, ln.strip()[:80]))
-        bad.append("读取点应恰好 1 处（%s），实得 %d 处" % (READ_POINT, len(readpts)))
+        bad.append("读取点应恰好 1 处（%s），实得合法 %d 处、越界 %d 处"
+                   % (READ_POINT, n_legal, len(readpts)))
     if bad:
         return 1, "✗ 画幅常量普查：" + "；".join(bad), lines
     return 0, ("✅ 画幅常量普查：命中 %d 行全被白名单覆盖（%d 条）；读取点 1 处（%s）"

@@ -78,6 +78,16 @@ def test_readpoint_duplicate_red():
     assert "读取点应恰好 1 处" in msg
 
 
+def test_readpoint_whitelist_cannot_exempt():
+    """R-6：读取点豁免按文件名写死——给第二处读取点加同锚白名单条目，仍须红。"""
+    f = _files()
+    f["c.py"] = "K = " + QK + "\n"
+    e = _entries() + [{"file": "c.py", "anchor": "K = " + QK}]
+    rc, msg, _ = _const.judge_core(f, e)
+    assert rc == 1, "加了白名单就放过第二处读取点＝豁免没按文件名写死"
+    assert "读取点应恰好 1 处" in msg
+
+
 def test_timestamp_not_a_hit():
     f = _files()
     f["d.md"] = "证据（2026-10-29 09:16）\n"   # 时间戳里的时分前面挨着数字，不算
