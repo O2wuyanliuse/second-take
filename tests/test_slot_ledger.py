@@ -104,6 +104,15 @@ def test_slot_registered_with_gate_flag():
     assert r.stdout.strip() == "True", r.stdout + r.stderr
 
 
+def test_ledger_documents_rc2_is_hint_not_backdoor():
+    """人格§六⑤：台账缺＝rc2 提示不阻断是产品口径（不是后门）；路径登记不见了才是 rc1。
+    这句口径写在台账里、机器钉住，别只口头说（文档说要机器不查等于没说）。"""
+    led = (REPO / LEDGER).read_text(encoding="utf-8")
+    assert "提示不阻断" in led
+    assert "产品口径" in led and "不是后门" in led
+    assert "路径登记不见了才是 rc=1" in led
+
+
 def test_ledger_missing_gate_rc2(tmp_path):
     """R-9d ②.5：缺台账时 --gate 口径仍给 2（提示不判红），实测子进程 rc。"""
     repo = new_repo(tmp_path / "repo")
