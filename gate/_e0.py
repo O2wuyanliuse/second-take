@@ -5,7 +5,7 @@
     0 ＝ 三样齐、有数据行
     1 ＝ 有 `00_原著/` 但台账缺、或三样缺、或没有数据行  ← 阻断：分格/定调不许开始
     2 ＝ 还没有 `00_原著/`  ← 提示（本库是方法仓，或项目还没建档）。**提示不是通过。**
-画幅问默认信息性；--gate 口径下非法画幅（✗）计入阻断 rc=1（印红字就得算红）。选项与默认值来自 tools/_config.py。
+画幅问默认信息性；--gate 口径下非法画幅计入阻断 rc=1（由 aspect_lines 返回的结构化 rc 决定，不靠文案前缀）。选项与默认值来自 tools/_config.py。
 
 用法
     python gate/_e0.py            # 查本仓库（含画幅问）
@@ -165,26 +165,30 @@ def selftest():
 
 
 def aspect_lines(root):
-    """画幅一问。返回要打印的行；非法值印 ✗（--gate 口径下 main 据此计阻断）。"""
+    """画幅一问。返回 (rc, lines)：rc=1 非法画幅（--gate 口径下 main 据此计阻断），否则 0。
+
+    R-9c ②.4：阻断由这里返回的结构化 rc 决定，不再靠 main 反推文案前缀——
+    改 ✗ 文案不影响判定（印红字只是给人看，判据是 rc）。
+    """
     if _config is None:
-        return ["⚠ 画幅出口不在（tools/_config.py），这一问先跳过，补上出口再问"]
+        return 0, ["⚠ 画幅出口不在（tools/_config.py），这一问先跳过，补上出口再问"]
     try:
         data = _config.load_config(root)
     except ValueError as exc:
-        return ["✗ %s——先修好 config 再谈画幅" % exc]
+        return 1, ["✗ %s——先修好 config 再谈画幅" % exc]
     if _config.ASPECT_KEY in data:
         try:
             _w, _h, label = _config.parse_aspect(data[_config.ASPECT_KEY])
         except ValueError as exc:
-            return ["✗ %s——改 config.local.json 的画幅键，或跑 --set-aspect" % exc]
+            return 1, ["✗ %s——改 config.local.json 的画幅键，或跑 --set-aspect" % exc]
         ws = str(data.get("workspace_root") or "workspace")
         outdir = os.path.join(root, ws, "output")
         busy = os.path.isdir(outdir) and next(os.scandir(outdir), None) is not None
         if busy:
-            return ["[画幅] 已设 %s；workspace/output 已有产出——不再问。换画幅＝新项目。" % label]
-        return ["[画幅] 已设 %s（还没产出，仍可改；一旦出片，换画幅＝新项目）" % label]
+            return 0, ["[画幅] 已设 %s；workspace/output 已有产出——不再问。换画幅＝新项目。" % label]
+        return 0, ["[画幅] 已设 %s（还没产出，仍可改；一旦出片，换画幅＝新项目）" % label]
     opts = "／".join(_config.ASPECT_CHOICES)
-    return [
+    return 0, [
         "[画幅] 未设。进 E0 先问这一样：画幅选哪个？%s（默认 %s，推荐）" % (opts, _config.DEFAULT_ASPECT),
         "   · 选后写 config：python gate/_e0.py --set-aspect <选项>；之后不再问。",
     ]
@@ -228,11 +232,11 @@ def main():
     else:
         for line in extra[:1]:
             print("   · %s" % line)
-    alines = aspect_lines(ROOT)
+    arc, alines = aspect_lines(ROOT)
     for line in (alines[:1] if "--gate" in sys.argv else alines):
         print(line)
-    if "--gate" in sys.argv and any(ln.startswith("✗") for ln in alines):
-        rc = 1   # R-7-2：--gate 口径下非法画幅印了红字就得算红（与 A6 同口径）
+    if "--gate" in sys.argv and arc == 1:
+        rc = 1   # R-9c ②.4：阻断由 aspect_lines 的结构化 rc 决定，不靠文案前缀（与 A6 同口径）
     return rc
 
 

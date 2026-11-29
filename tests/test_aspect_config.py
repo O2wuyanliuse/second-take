@@ -9,6 +9,8 @@ import json
 import re
 import sys
 
+import pytest
+
 from helpers import REPO, copy_into, run, write
 
 sys.path.insert(0, str(REPO / "tools"))
@@ -49,15 +51,15 @@ def test_valid_choice_reads_back(sandbox):
 
 
 def test_parse_aspect_only_three_choices():
-    """R-7-1：只许三选项；5:4 这类正整数、全角冒号都拒。"""
+    """R-7-1：只许三选项；5:4 这类正整数、全角冒号都拒。R-9c ②.6：全角空格包着规范化后接受。"""
     for pick in _config.ASPECT_CHOICES:
         assert _config.parse_aspect(pick)[2] == pick
+    # 全角空格（U+3000）包着合法值 → 归一后接受，规范化回选项本身
+    wrapped = "\u3000" + _config.ASPECT_CHOICES[0] + "\u3000"
+    assert _config.parse_aspect(wrapped)[2] == _config.ASPECT_CHOICES[0]
     for bad in ("5:4", "16\uff1a9", "4:3", "21:9"):
-        try:
+        with pytest.raises(ValueError):
             _config.parse_aspect(bad)
-        except ValueError:
-            continue
-        raise AssertionError("应拒：%s" % bad)
 
 
 def test_read_point_is_single():
@@ -120,6 +122,22 @@ def test_e0_gate_legal_aspect_keeps_rc(sandbox):
     r = run(sandbox, "gate/_e0.py", "--gate")
     assert r.returncode == 2, r.stdout
     assert "✗" not in r.stdout
+
+
+def test_e0_aspect_lines_returns_structured_rc(sandbox):
+    """R-9c ②.4：aspect_lines 返回 (rc, lines)，非法画幅 rc=1——阻断不靠文案前缀。"""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("_e0_struct", REPO / "gate" / "_e0.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    write(sandbox, "config.local.json", '{"%s": "16:0"}\n' % _config.ASPECT_KEY)
+    arc, lines = mod.aspect_lines(str(sandbox))
+    assert arc == 1, (arc, lines)
+    assert any("✗" in ln for ln in lines)
+    write(sandbox, "config.local.json",
+          '{"%s": "%s"}\n' % (_config.ASPECT_KEY, _config.DEFAULT_ASPECT))
+    arc2, lines2 = mod.aspect_lines(str(sandbox))
+    assert arc2 == 0, (arc2, lines2)
 
 
 def test_e0_skips_question_once_output_exists(sandbox):
