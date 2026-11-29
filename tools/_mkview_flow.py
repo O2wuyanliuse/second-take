@@ -272,6 +272,35 @@ def render_dispatch(rows):
     return '<div class="cards">%s</div>' % "".join(cards)
 
 
+# ---- 镜头提示词七槽草稿（件I，2026-11-30）----------------------------------
+# 顺序层：权威定义见 Agent框架/21_镜头提示词骨架_v1.md；此处与填表器各存一份表示，
+# 由 tests/test_prompt_skeleton.py 钉三方一致。缺槽标「未写」不报红（判据留待实拍）。
+PROMPT_SLOTS = ["景别与机位", "主体与动作", "运镜", "光与时", "环境与世界状态", "时长与收束", "接线"]
+SLOT_SOURCE = {
+    "景别与机位": ["景别", "机位"],
+    "主体与动作": ["信息"],
+    "运镜": ["镜头方案"],
+    "光与时": ["光"],
+    "环境与世界状态": ["空间", "变化"],
+    "时长与收束": ["节奏"],
+    "接线": ["资产", "生产方式"],
+}
+
+
+def render_prompt_draft(r):
+    """镜头提示词七槽草稿：槽名当小标题，按 1→7 顺序；缺槽标「未写」，不判合格。"""
+    parts = ['<div class="prompt-draft" style="margin-top:12px;border-top:1px dashed #ccc;'
+             'padding-top:8px"><h4>镜头提示词（七槽草稿 · 缺槽标未写，不判合格）</h4>']
+    for i, slot in enumerate(PROMPT_SLOTS, 1):
+        vals = [strip_md(r.get(role, "")) for role in SLOT_SOURCE[slot]]
+        vals = [v for v in vals if v]
+        body = "；".join(vals) if vals else "未写"
+        parts.append('<div class="pslot" style="margin:4px 0"><b>%d %s</b> <span>%s</span></div>'
+                     % (i, esc(slot), esc(body)))
+    parts.append("</div>")
+    return "".join(parts)
+
+
 def render_one(r, title):
     """③ 单格：全参数摊开，含没认出来的列。"""
     order = [k for k, _ in ROLE]
@@ -284,8 +313,9 @@ def render_one(r, title):
             continue
         kv.append('<dt>%s</dt><dd>%s</dd>' % (role, esc(v)))
     return ('<div class="sheet" id="s-%s"><div class="card" style="max-width:820px">'
-            "<h3>%s ｜ %s</h3><dl class=\"kv\">%s</dl></div></div>"
-            % (esc(r.get("格", "")), esc(r.get("格", "")), esc(title), "".join(kv)))
+            "<h3>%s ｜ %s</h3><dl class=\"kv\">%s</dl>%s</div></div>"
+            % (esc(r.get("格", "")), esc(r.get("格", "")), esc(title), "".join(kv),
+               render_prompt_draft(r)))
 
 
 def build(rows, title, pick=""):

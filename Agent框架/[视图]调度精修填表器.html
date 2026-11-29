@@ -89,6 +89,8 @@ pre{background:#f6f8fa;border:1px solid #ddd;border-radius:6px;padding:10px;over
 <pre id="out-md"></pre>
 <h2>json</h2>
 <pre id="out-json"></pre>
+<h2>镜头提示词（七槽草稿 · 缺槽标未写，不判合格）</h2>
+<pre id="out-prompt"></pre>
 
 <script type="application/json" id="filler-rules">
 {
@@ -112,6 +114,16 @@ pre{background:#f6f8fa;border:1px solid #ddd;border-radius:6px;padding:10px;over
     "md_columns": ["格", "镜头方案", "景别", "呈现", "节奏", "机位建议（参考）", "多知道什么", "不承担什么", "判据", "运动六字段"],
     "json_copy": true,
     "map": {"镜头方案": "镜头运动", "节奏": "速度＋时长", "机位建议（参考）": "镜头起止"}
+  },
+  "prompt_slots": ["景别与机位", "主体与动作", "运镜", "光与时", "环境与世界状态", "时长与收束", "接线"],
+  "prompt_map": {
+    "景别与机位": ["景别"],
+    "主体与动作": [],
+    "运镜": ["镜头运动", "镜头起止"],
+    "光与时": ["光变化"],
+    "环境与世界状态": [],
+    "时长与收束": ["时长", "速度"],
+    "接线": []
   }
 }
 </script>
@@ -152,6 +164,19 @@ function validate(d){
   });
   return errs;
 }
+function renderPromptDraft(){
+  var d = collect();
+  var flat = {"景别": d["景别"], "呈现": d["呈现"]};
+  Object.keys(RULES.fields).forEach(function(k){ flat[k] = d.motion[k]; });
+  var lines = [];
+  RULES.prompt_slots.forEach(function(slot, i){
+    var srcs = RULES.prompt_map[slot] || [];
+    var vals = srcs.map(function(s){ return String(flat[s] || "").trim(); }).filter(function(v){ return v; });
+    var body = vals.length ? vals.join("；") : "未写";
+    lines.push((i + 1) + " " + slot + "：" + body);
+  });
+  document.getElementById("out-prompt").textContent = lines.join("\n");
+}
 function updateGate(){
   var errs = validate(collect());
   var btn = document.getElementById("export");
@@ -171,6 +196,7 @@ function updateGate(){
     ok.textContent = "✅ 自检通过：四栏填齐、六字段在枚举内、N-V1–N-V4 无命中。";
     box.appendChild(ok);
   }
+  renderPromptDraft();
 }
 function exportRow(){
   var d = collect();

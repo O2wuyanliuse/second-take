@@ -156,6 +156,12 @@
       "line": 12,
       "category": "config与出口默认",
       "anchor": "老项目没有画幅设置，会按 16:9 读"
+    },
+    {
+      "file": "templates/镜头提示词样张.md",
+      "line": 18,
+      "category": "提示词示例",
+      "anchor": "画幅 16:9；不出现人、不出现文字"
     }
   ]
 }
