@@ -223,3 +223,12 @@ def test_slot_ledger_registers_filler():
     led = (REPO / "Agent框架" / "插槽挂载.md").read_text(encoding="utf-8")
     row = next(ln for ln in led.splitlines() if ln.startswith("| S3 |"))
     assert FILLER_REL in row, row
+
+
+def test_export_escapes_cell():
+    """R-4：导出镜表行前每单元格转义——textarea 里的竖线／换行会断行错列。"""
+    assert re.search(r"function escCell\(", HTML), "缺 escCell 定义"
+    fn = re.search(r"function escCell\(s\)\{.*?\}", HTML, re.S).group(0)
+    assert r"/\|/g" in fn and r"/\r?\n/g" in fn, "escCell 须转义竖线并替换换行"
+    assert "escCell(row[c])" in HTML, "导出路径未对单元格套 escCell"
+

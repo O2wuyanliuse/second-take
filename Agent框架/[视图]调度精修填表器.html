@@ -131,6 +131,7 @@ pre{background:#f6f8fa;border:1px solid #ddd;border-radius:6px;padding:10px;over
 "use strict";
 var RULES = JSON.parse(document.getElementById("filler-rules").textContent);
 function val(id){ return document.getElementById(id).value; }
+function escCell(s){ return String(s).replace(/\|/g, "\\|").replace(/\r?\n/g, " ").trim(); }
 function collect(){
   var motion = {};
   Object.keys(RULES.fields).forEach(function(name){ motion[name] = val(RULES.fields[name].id); });
@@ -214,7 +215,7 @@ function exportRow(){
     "运动六字段": Object.keys(RULES.fields).map(function(k){ return k + "=" + m[k]; }).join("；")
   };
   var cols = RULES.export.md_columns;
-  document.getElementById("out-md").textContent = "| " + cols.map(function(c){ return row[c]; }).join(" | ") + " |";
+  document.getElementById("out-md").textContent = "| " + cols.map(function(c){ return escCell(row[c]); }).join(" | ") + " |";
   document.getElementById("out-json").textContent = JSON.stringify(row, null, 2);
 }
 Array.prototype.forEach.call(document.querySelectorAll("input, textarea, select"), function(el){
