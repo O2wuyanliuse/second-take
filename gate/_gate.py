@@ -348,7 +348,12 @@ def _print_report_header():
     print("")
 
 
-def _classify_print_rows(results, brief):
+def _classify_print_rows(results, brief, why):
+    """why＝「不适用」表。缺脚本只有两种归宿：在表里→跳过（印理由）；不在→阻断。
+
+    2026-11-30 A6：原先缺脚本一律 ⏭ 跳过——静默跳过等于这个检查不存在，
+    而没人知道它不存在。适用表里的脚本缺了文件，是安装坏了，不是不适用。
+    """
     blocking, warning, no_scope, skipped = [], [], [], []
     for title, script, code, out in results:
         if code == "SKIP":
@@ -357,10 +362,16 @@ def _classify_print_rows(results, brief):
             skipped.append(title)
             continue
         if code is None:
-            # 没装脚本是不适用，不是脚本坏了；跳过必须印出来并计入覆盖率。
             if "脚本不存在" in out:
-                print("⏭ %s（%s）— **跳过**：本库没装这个脚本" % (title, script))
-                skipped.append(title)
+                base = script[:-3] if script.endswith(".py") else script
+                if base in why:
+                    print("⏭ %s（%s）— **跳过**：%s" % (title, script, why[base]))
+                    print("")
+                    skipped.append(title)
+                    continue
+                print("✗ %s（%s）— 脚本不存在，且不在「不适用」表里" % (title, script))
+                print("   要么把脚本补上，要么在 gate_profile.json 的「不适用」里写明为什么本库没有它。")
+                blocking.append(title)
                 continue
             print("✗ %s（%s）" % (title, script))
             print("   %s" % out.strip())
@@ -441,9 +452,9 @@ def _print_summary_advice(results, brief, blocking, warning, no_scope, skipped):
     return 0
 
 
-def _report_results(results, brief):
+def _report_results(results, brief, why):
     _print_report_header()
-    blocking, warning, no_scope, skipped = _classify_print_rows(results, brief)
+    blocking, warning, no_scope, skipped = _classify_print_rows(results, brief, why)
     return _print_summary_advice(results, brief, blocking, warning, no_scope, skipped)
 
 
@@ -457,7 +468,7 @@ def main():
 
     results = _collect_results(allow, why)
 
-    return _report_results(results, brief)
+    return _report_results(results, brief, why)
 
 
 
