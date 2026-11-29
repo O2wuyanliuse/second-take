@@ -24,3 +24,10 @@
     python rules/_rule.py --list
     python rules/_rule.py 同一实体两种定性
     python rules/_rule.py 同一实体两种定性 --bind rules/别的.bind.json
+
+字段名只出生一份（铁律 4，2026-11-30 加）
+    形状文件的 params 是字段名的唯一出生地；bind 只引用，不复写。
+    bind 里出现 params 没出生过的键（含点号子键、数组项子字段）判红
+    「字段名复写」，退出码 1——第二份字段名就是第二份真话，迟早漂移。
+    下划线开头的键（_说明/_base）是元信息不是字段，不查。
+    检查在 missing_params 之前：复写就是红，不管参数齐不齐。

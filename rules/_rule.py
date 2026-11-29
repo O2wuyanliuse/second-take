@@ -74,6 +74,41 @@ def missing_params(shape, bind):
     return out
 
 
+def _declared(shape):
+    """params 里出生的字段名白名单：顶层段、点号子键、数组项子字段。"""
+    top, sub, item = set(), {}, {}
+    for prm in shape.get("params", []):
+        parts = prm["key"].split(".")
+        top.add(parts[0])
+        if len(parts) > 1:
+            sub.setdefault(parts[0], set()).add(parts[1])
+        if prm.get("item_schema"):
+            item[parts[0]] = set(prm["item_schema"])
+    return top, sub, item
+
+
+def alien_keys(shape, bind):
+    """铁律 4：字段名只在 params 出生一份；bind 复写/另生第二份的，逐个列出。
+
+    下划线开头的键（_说明/_base）是元信息不是字段，不查。
+    """
+    top, sub, item = _declared(shape)
+    bad = []
+    for k, v in (bind or {}).items():
+        if k.startswith("_"):
+            continue
+        if k not in top:
+            bad.append(k)
+            continue
+        if k in sub and isinstance(v, dict):
+            bad.extend("%s.%s" % (k, kk) for kk in v if kk not in sub[k])
+        if k in item and isinstance(v, list):
+            for i, it in enumerate(v):
+                if isinstance(it, dict):
+                    bad.extend("%s[%d].%s" % (k, i, kk) for kk in it if kk not in item[k])
+    return bad
+
+
 # ---------------------------------------------------------------- 取字段
 
 def _table_status_cell(row, markers):
@@ -182,6 +217,10 @@ def run(name, base=None, bind_path=None):
     bind, bpath = bind_of(name, bind_path)
     if bind is None:
         return "未绑定", ["没有绑定文件 %s" % os.path.relpath(bpath, BASE)]
+    aliens = alien_keys(shape, bind)
+    if aliens:
+        return "红", ["字段名复写（铁律 4：字段名只在 params 出生一份，bind 只引用）："
+                      + "、".join(aliens)]
     miss = missing_params(shape, bind)
     if miss:
         lines = ["参数不齐，**这一项没查成**："]
