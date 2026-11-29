@@ -242,8 +242,13 @@ def test_slot_ledger_registers_filler():
     assert FILLER_REL in row, row
 
 
-def test_export_escapes_cell():
-    """R-4/R-9②.2：导出前每单元格转义——竖线／换行（含孤立回车）／null 都归位。"""
+def test_export_escapes_cell_structure():
+    """R-4/R-9②.2/F10：导出转义的结构断言（不是行为断言）。
+
+    无 node／JS 引擎，CI 与本机都跑不了 escCell 真值，故只钉结构：定义存在、转义
+    竖线、换行与孤立回车、null/undefined 归空串、导出路径对每单元格调用它。真值
+    端到端是已知弱处（见维护方法），留人工在浏览器里验；不许纯源码串断言冒充行为。
+    """
     assert re.search(r"function escCell\(", HTML), "缺 escCell 定义"
     fn = re.search(r"function escCell\(s\)\{.*?\}", HTML, re.S).group(0)
     assert r"/\|/g" in fn, "escCell 须转义竖线"
