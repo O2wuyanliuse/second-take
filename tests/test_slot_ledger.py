@@ -82,15 +82,26 @@ def test_gate_runs_slot():
 
 
 def test_slot_registered_with_gate_flag():
-    """R-9d ②.5：行为断言——_slot.py 真在 _gate.STEPS 里且带 --gate（不钉源码字符串）。"""
+    """R-9d ②.5/F11：行为断言——_slot.py 真在 _gate.STEPS 里且带 --gate（不钉源码字符串）。
+
+    子进程 fresh interpreter 载 _gate：sys.path／sys.modules 只在子进程里动，不污染
+    本进程（旧法 sys.path.insert 会把 gate 目录与 _pname 留在全局，影响后续用例）。
+    """
+    import subprocess
     import sys
-    gate_dir = str(REPO / "gate")
-    if gate_dir not in sys.path:
-        sys.path.insert(0, gate_dir)   # _gate.py 顶层 import _pname（同目录模块）
-    spec = importlib.util.spec_from_file_location("st_gate_steps", REPO / "gate" / "_gate.py")
-    gate = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(gate)
-    assert ("插槽挂载", "_slot.py", ["--gate"]) in gate.STEPS
+    code = (
+        "import importlib.util, sys; "
+        "sys.path.insert(0, sys.argv[1]); "
+        "spec = importlib.util.spec_from_file_location('st_gate_steps', sys.argv[2]); "
+        "g = importlib.util.module_from_spec(spec); spec.loader.exec_module(g); "
+        "print(('插槽挂载', '_slot.py', ['--gate']) in g.STEPS)"
+    )
+    r = subprocess.run(
+        [sys.executable, "-c", code, str(REPO / "gate"), str(REPO / "gate" / "_gate.py")],
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
+    )
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert r.stdout.strip() == "True", r.stdout + r.stderr
 
 
 def test_ledger_missing_gate_rc2(tmp_path):
