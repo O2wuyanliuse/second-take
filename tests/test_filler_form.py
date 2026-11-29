@@ -266,3 +266,21 @@ def test_export_map_single_source():
         for f in srcs:
             assert f in RULES["fields"], (col, f)
     assert "RULES.export.map" in HTML, "exportRow 须真引用岛 export.map（不是死数据）"
+
+
+def test_no_local_paths_in_html():
+    """R-10：填表器产物里不许出现本机私有路径（home 目录／仓库根），跑谁机器查谁路径。
+
+    路径运行时取（Path.home()／git rev-parse），源码不写字面量；CI 上恒真无害，属补强。
+    """
+    import subprocess
+    from pathlib import Path
+    repo = subprocess.run(
+        ["git", "rev-parse", "--show-toplevel"],
+        cwd=str(Path(__file__).resolve().parents[1]),
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
+    ).stdout.strip()
+    low = HTML.lower()
+    for p in (str(Path.home()), repo):
+        for v in (p, p.replace("\\", "/")):
+            assert v.lower() not in low, v
