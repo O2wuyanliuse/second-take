@@ -10,6 +10,9 @@ import json
 import os
 import re
 import sys
+import shutil
+import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -252,3 +255,61 @@ def test_ci_red_string_step_fails_on_empty_secret():
     assert "红串机查没查成，不算通过" in ci, "⑦ 空表须 ::error:: 不算通过"
     assert "全注释/纯空白" in ci, "⑦ 须堵全注释/纯空白 secret（R12-4）"
     assert "无有效词" in ci, "⑦ 全注释守卫须明说无有效词不算通过（R12-4）"
+
+
+def _find_bash():
+    """R13-3：找 bash——先 PATH，再经 git --exec-path 推导（Windows PortableGit：
+    git-core → libexec → ucrt64/mingw64 → 根，bin/bash.exe；布局层数不同逐层试）。
+    两处都无返回 None（用例 skip，CI Linux 必有 bash）。"""
+    b = shutil.which("bash")
+    if b:
+        return b
+    r = subprocess.run(["git", "--exec-path"], capture_output=True, text=True,
+                       encoding="utf-8", errors="replace")
+    if r.returncode == 0 and r.stdout.strip():
+        ep = Path(r.stdout.strip())
+        for up in (ep.parent.parent, ep.parent.parent.parent):
+            cand = up / "bin" / "bash.exe"
+            if cand.exists():
+                return str(cand)
+    return None
+
+
+def _ci7_guard_script():
+    """从 ci.yml 抽 ⑦ 用例步 run 块的守卫部分（切掉 python -m pytest），代入 GitHub
+    上下文表达式模拟主仓 push（非 fork PR）→守卫条件为真，供真跑。"""
+    ci = (REPO / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    m = re.search(r"- name: ⑦ 用例（测本库的检查器）.*?\n        run: \|\n(.*?)(?=\n      - name:|\Z)",
+                  ci, re.S)
+    assert m, "⑦ 用例步 run 块没找到"
+    lines = [ln[10:] if ln.startswith("          ") else ln for ln in m.group(1).split("\n")]
+    script = "\n".join(lines)
+    idx = script.find("python -m pytest")
+    assert idx > 0, "⑦ 守卫后须有 python -m pytest 作切点"
+    script = script[:idx]
+    script = script.replace("${{ github.event_name }}", "push")
+    script = script.replace("${{ github.event.pull_request.head.repo.full_name }}", "")
+    script = script.replace("${{ github.repository }}", "owner/repo")
+    return script
+
+
+def test_ci_red_string_guard_real_run():
+    """R13-3：⑦ 守卫真跑三态——空串/全注释→rc≠0，有词→rc0。不再只钉 ci.yml 字面
+    （删 exit 1／把 valid 判断改恒假，字面断言照绿，真跑才抓得到）。bash 经 PATH 或
+    git --exec-path 推导；两处都无才 skip 并印原因（CI Linux 必有 bash）。"""
+    bash = _find_bash()
+    if not bash:
+        pytest.skip("本机无 bash（PATH 与 git --exec-path 推导都没有），CI 跑")
+    script = _ci7_guard_script()
+    e = os.environ.copy()
+    e["PATH"] = str(Path(sys.executable).parent) + os.pathsep + e.get("PATH", "")
+    e["PYTHONIOENCODING"] = "utf-8"
+    for raw, must_fail in [("", True), ("# 全是注释\n#\n   \n", True), ("词甲\n词乙\n", False)]:
+        e["ST_RED_STRINGS"] = raw
+        r = subprocess.run([bash, "-s"], input=script, cwd=str(REPO), capture_output=True,
+                           text=True, encoding="utf-8", errors="replace", env=e)
+        detail = "secret=%r rc=%d\n%s" % (raw, r.returncode, r.stdout + r.stderr)
+        if must_fail:
+            assert r.returncode != 0, "应失败（rc≠0）：" + detail
+        else:
+            assert r.returncode == 0, "应通过（rc0）：" + detail
