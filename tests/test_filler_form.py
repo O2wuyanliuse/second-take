@@ -93,18 +93,6 @@ def _hits(rule, text):
     return bool(pat and re.search(pat, text))
 
 
-def _denylist_words():
-    p = REPO / ".ci" / "denylist.txt"
-    if not p.exists():
-        return []
-    out = []
-    for ln in p.read_text(encoding="utf-8").splitlines():
-        s = ln.strip()
-        if s and not s.startswith("#") and not s.startswith("["):
-            out.append(s)
-    return out
-
-
 def test_zero_external_links():
     low = HTML.lower()
     for bad in ("http://", "https://", "src=", "href=", "<link", "@import", "url("):
@@ -191,7 +179,8 @@ def test_export_columns_match_mirror_header():
 
 
 def test_project_words_absent():
-    words = ["漫剧", "第二口", "本项目"] + _denylist_words()
+    # 词表不进仓库，包内不按名单查（脱敏由 CI ⑤ 与打包器负责）；这里只钉固定三词。
+    words = ["漫剧", "第二口", "本项目"]
     hit = [w for w in words if w in HTML]
     assert not hit, hit
 
@@ -244,4 +233,11 @@ def test_export_escapes_cell():
     fn = re.search(r"function escCell\(s\)\{.*?\}", HTML, re.S).group(0)
     assert r"/\|/g" in fn and r"/\r?\n/g" in fn, "escCell 须转义竖线并替换换行"
     assert "escCell(row[c])" in HTML, "导出路径未对单元格套 escCell"
+
+
+def test_no_local_denylist_dependency():
+    """R-8b：本文件不再依赖本机才有的词表文件（词表不进仓库，脱敏由 CI ⑤ 与打包器负责）。"""
+    src = (REPO / "tests" / "test_filler_form.py").read_text(encoding="utf-8")
+    needle = "." + "ci"
+    assert needle not in src, "test_filler_form 不该依赖本机才有的词表文件"
 
