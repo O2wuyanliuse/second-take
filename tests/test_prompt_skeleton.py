@@ -48,7 +48,7 @@ def _skeleton_slots():
 
 def _red_strings():
     raw = os.environ.get("ST_RED_STRINGS", "")
-    return [s for s in raw.split("|") if s]
+    return [s for s in re.split(r"[|\n]+", raw) if s]
 
 
 def test_seven_slots_order_consistent():
@@ -122,3 +122,20 @@ def test_new_files_no_red_strings():
         text = f.read_text(encoding="utf-8")
         hit = [w for w in red if w in text]
         assert not hit, (f.name, hit)
+
+
+@pytest.mark.parametrize("raw", ["景别与机位|运镜", "景别与机位\n运镜", "景别与机位|运镜\n光与时"])
+def test_red_strings_injection_scans(monkeypatch, raw):
+    """R-8a：竖线／换行／混合三种注入都要解析得到，并扫得出文件里真有的词。"""
+    monkeypatch.setenv("ST_RED_STRINGS", raw)
+    red = _red_strings()
+    assert "景别与机位" in red and "运镜" in red
+    with pytest.raises(AssertionError):
+        test_new_files_no_red_strings()
+
+
+def test_red_strings_empty_skips(monkeypatch):
+    """R-8a：空串（fork PR 拿不到 secret）→ skip，理由要印出来，不许静默。"""
+    monkeypatch.setenv("ST_RED_STRINGS", "")
+    with pytest.raises(pytest.skip.Exception):
+        test_new_files_no_red_strings()
