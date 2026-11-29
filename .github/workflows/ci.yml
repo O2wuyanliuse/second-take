@@ -117,4 +117,14 @@ jobs:
       - name: ⑦ 用例（测本库的检查器）
         env:
           ST_RED_STRINGS: ${{ secrets.PUBLIC_DENYLIST }}
-        run: python -m pytest -q -rs
+        shell: bash
+        run: |
+          # F9：主仓（非 fork PR）secret 漏配/为空＝红串机查没查成，不许静默 skip 当通过。
+          #    fork PR 拿不到 secret 是权限边界，仍许 skip（⑦ 说明步已印原因）。
+          if [[ "${{ github.event_name }}" != "pull_request" || "${{ github.event.pull_request.head.repo.full_name }}" == "${{ github.repository }}" ]]; then
+            if [ -z "$ST_RED_STRINGS" ]; then
+              echo "::error::secret PUBLIC_DENYLIST 为空——红串机查没查成，不算通过"
+              exit 1
+            fi
+          fi
+          python -m pytest -q -rs

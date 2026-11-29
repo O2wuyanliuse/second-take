@@ -197,3 +197,12 @@ def test_new_files_no_red_with_commented_list(monkeypatch):
     """审码 R-1：带注释的词表注入，真用例不红（注释里的 # 不命中 Markdown 标题）。"""
     monkeypatch.setenv("ST_RED_STRINGS", "# 注释行\n#\n假词甲\n")
     test_new_files_no_red_strings()  # 假词甲不在骨架／样张 → 不红不 skip
+
+
+def test_ci_red_string_step_fails_on_empty_secret():
+    """F9：CI ⑦ 主仓 secret 为空必须 ::error:: 失败，不许静默 skip 当通过；
+    fork PR 仍许 skip（⑦ 说明步印原因）。钉 ci.yml ⑦ 步有空表守卫。"""
+    ci = (REPO / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    assert "ST_RED_STRINGS: ${{ secrets.PUBLIC_DENYLIST }}" in ci, "⑦ 须从 secret 注入红串"
+    assert '[ -z "$ST_RED_STRINGS" ]' in ci, "⑦ 须查空表"
+    assert "红串机查没查成，不算通过" in ci, "⑦ 空表须 ::error:: 不算通过"
