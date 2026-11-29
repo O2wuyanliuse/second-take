@@ -145,18 +145,24 @@ def test_new_files_no_red_strings():
     ["假词甲|假词乙", "假词甲\n假词乙", "假词甲|假词乙\n假词丙", "假词甲\r\n假词乙"],
 )
 def test_red_strings_injection_scans(monkeypatch, tmp_path, raw):
-    """R-9②.7/①-2：竖线／换行／混合／CRLF 注入都解析得到，词尾不带回车符。
+    """R-11 F3：注入用例走真用例 test_new_files_no_red_strings，不只调 _scan_paths。
 
-    用 tmp_path 造含假词的文件测扫描，不碰真实骨架／样张——改槽名不该让这条红。
+    monkeypatch 模块级 SKELETON／SAMPLE 指 tmp 假词文件，真用例应扫到命中→AssertionError。
+    若接线断（_red_strings 返 [] → skip，或真用例不扫），pytest.raises(AssertionError)
+    抓不到→红。竖线／换行／混合／CRLF 注入都解析得到、词尾不带回车符。
     """
     monkeypatch.setenv("ST_RED_STRINGS", raw)
     red = _red_strings()
     assert "假词甲" in red and "假词乙" in red
     assert all("\r" not in w and w == w.strip() for w in red)
-    p = tmp_path / "fake.md"
-    p.write_text("正文含假词甲在内", encoding="utf-8")
-    hits = _scan_paths([p], red)
-    assert hits and "fake.md" in hits[0]
+    sk = tmp_path / "skeleton.md"
+    sk.write_text("正文含假词甲", encoding="utf-8")
+    sa = tmp_path / "sample.md"
+    sa.write_text("正文含假词乙", encoding="utf-8")
+    monkeypatch.setattr(sys.modules[__name__], "SKELETON", sk)
+    monkeypatch.setattr(sys.modules[__name__], "SAMPLE", sa)
+    with pytest.raises(AssertionError):
+        test_new_files_no_red_strings()
 
 
 def test_scan_message_hides_word(tmp_path):
