@@ -136,9 +136,9 @@ def test_new_files_no_red_strings():
     raw = os.environ.get("ST_RED_STRINGS", "")
     red = _red_strings()
     if not red:
-        if not raw.strip():
+        if not raw:
             pytest.skip("未注入红串清单，维护侧用 ST_RED_STRINGS 跑")
-        # R12-4：secret 非空但全注释/纯空白（无有效词）＝没查成，不许 skip 当通过。
+        # R13-2：只对 raw=='' 放行 skip（fork PR 真空 secret）；非空但全注释/纯空白（无有效词）＝没查成，必须 fail。
         raise AssertionError("ST_RED_STRINGS 非空但无有效词（全注释/纯空白）——红串机查没查成，不算通过")
     hits = _scan_paths([SKELETON, SAMPLE], red)
     assert not hits, hits
@@ -216,6 +216,19 @@ def test_red_strings_all_comments_fails(monkeypatch):
     except pytest.skip.Exception:
         pytest.fail("R12-4：全注释/纯空白 secret 被当成 skip——须 fail，skip 不算通过")
     pytest.fail("R12-4：全注释/纯空白 secret 竟判绿——须 fail")
+
+
+def test_red_strings_pure_whitespace_fails(monkeypatch):
+    """R13-2：纯空白/纯换行 tab（有环境变量、无有效词）→ 必须 fail，不许 skip。
+    只对 raw=='' 放行 skip（fork PR 真空 secret）。变异：还原 if not raw.strip()→纯空白走 skip→红。"""
+    monkeypatch.setenv("ST_RED_STRINGS", "   \n\t")
+    try:
+        test_new_files_no_red_strings()
+    except AssertionError:
+        return                                   # 正确：非空但无有效词→fail
+    except pytest.skip.Exception:
+        pytest.fail("R13-2：纯空白 secret 被当成 skip——须 fail，skip 不算通过")
+    pytest.fail("R13-2：纯空白 secret 竟判绿——须 fail")
 
 
 def test_red_strings_skips_comments(monkeypatch):
