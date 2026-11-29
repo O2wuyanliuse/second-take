@@ -216,6 +216,9 @@ def test_js_single_source():
     assert "disabled" in js
     for v in ("极慢", "固定", "渐亮", "逐层亮"):
         assert ('"' + v + '"') not in js, v
+    assert "RULES.ids" in js, "collect 须从规则岛 ids 取输入框 id"
+    for fid in ("f-grid", "f-know", "f-not", "f-criterion", "f-shotsize", "f-present"):
+        assert fid not in js, "输入框 id 不该在 JS 写死（唯一来源＝规则岛 ids）：" + fid
 
 
 def test_slot_ledger_registers_filler():

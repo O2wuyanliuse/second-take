@@ -96,6 +96,7 @@ pre{background:#f6f8fa;border:1px solid #ddd;border-radius:6px;padding:10px;over
 {
   "required": ["多知道什么", "不承担什么", "判据", "运动六字段"],
   "exit_required": ["景别", "呈现"],
+  "ids": {"格": "f-grid", "多知道什么": "f-know", "不承担什么": "f-not", "判据": "f-criterion", "景别": "f-shotsize", "呈现": "f-present"},
   "fields": {
     "镜头运动": {"id": "f-motion", "enum": ["固定", "推", "拉", "摇", "移", "升", "降"], "note": "一次只许一个方向"},
     "镜头起止": {"id": "f-startend", "kind": "text", "hint": "起止都要能对上静态分镜的机位表"},
@@ -112,8 +113,7 @@ pre{background:#f6f8fa;border:1px solid #ddd;border-radius:6px;padding:10px;over
   ],
   "export": {
     "md_columns": ["格", "镜头方案", "景别", "呈现", "节奏", "机位建议（参考）", "多知道什么", "不承担什么", "判据", "运动六字段"],
-    "json_copy": true,
-    "map": {"镜头方案": "镜头运动", "节奏": "速度＋时长", "机位建议（参考）": "镜头起止"}
+    "json_copy": true
   },
   "prompt_slots": ["景别与机位", "主体与动作", "运镜", "光与时", "环境与世界状态", "时长与收束", "接线"],
   "prompt_map": {
@@ -135,8 +135,10 @@ function escCell(s){ return String(s).replace(/\|/g, "\\|").replace(/\r?\n/g, " 
 function collect(){
   var motion = {};
   Object.keys(RULES.fields).forEach(function(name){ motion[name] = val(RULES.fields[name].id); });
-  return {"格": val("f-grid"), "多知道什么": val("f-know"), "不承担什么": val("f-not"),
-          "判据": val("f-criterion"), "景别": val("f-shotsize"), "呈现": val("f-present"), "motion": motion};
+  var d = {};
+  Object.keys(RULES.ids).forEach(function(k){ d[k] = val(RULES.ids[k]); });
+  d.motion = motion;
+  return d;
 }
 function validate(d){
   var errs = [];
