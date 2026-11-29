@@ -269,9 +269,13 @@ def test_export_map_single_source():
 
 
 def test_no_local_paths_in_html():
-    """R-10：填表器产物里不许出现本机私有路径（home 目录／仓库根），跑谁机器查谁路径。
+    """R-10/F1：填表器产物里不许出现本机私有路径（home 目录／仓库根），跑谁机器查谁路径。
 
-    路径运行时取（Path.home()／git rev-parse），源码不写字面量；CI 上恒真无害，属补强。
+    路径运行时取（Path.home()／git rev-parse），源码不写字面量。每条路径查三形态：
+    原生分隔符、正斜杠、双反斜杠（JSON 转义后落进 HTML 的形态）。repo 取不到（非 git
+    工作树）时跳过该路径——空串 in low 恒真会假红。
+    做不到（写明不做）：8.3 短名、UNC、混合分隔符归一——需平台 API 解析短名／枚举网络
+    映射，纯字符串比对覆盖不到；产物里本就不该出现这些形态，留 CI 脱敏扫描兜。
     """
     import subprocess
     from pathlib import Path
@@ -282,5 +286,7 @@ def test_no_local_paths_in_html():
     ).stdout.strip()
     low = HTML.lower()
     for p in (str(Path.home()), repo):
-        for v in (p, p.replace("\\", "/")):
+        if not p:
+            continue  # 非 git 工作树 repo 为空：空串恒在 low 里会假红，跳过该路径
+        for v in (p, p.replace("\\", "/"), p.replace("\\", "\\\\")):
             assert v.lower() not in low, v
