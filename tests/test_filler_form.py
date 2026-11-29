@@ -155,13 +155,16 @@ def test_nv_rules_pass_good_sample():
 
 
 def test_nv4_color_temp_combo_only():
-    """R-7-3：N-V4 只拦「切/变/跳/换色温」组合，裸「色温」（双色温分段）不红。"""
+    """R-7-3/R-9②.3：N-V4 拦色温与切/变/跳/换/→/至/到相距 8 字内（两方向），裸「色温」（双色温分段）不红。"""
     nv4 = next(r for r in RULES["nv"] if r["id"] == "N-V4")
     assert nv4["forbid"] == ["切光"]
     assert not _hits(nv4, "双色温分段")
     assert not _hits(nv4, "暖色温铺底")
     assert _hits(nv4, "色温跳变")
     assert _hits(nv4, "镜内切色温")
+    assert _hits(nv4, "色温从暖切到冷")
+    assert _hits(nv4, "色温3200→5600")
+    assert _hits(nv4, "色温3200->5600")
 
 
 def test_export_columns_match_mirror_header():
@@ -216,8 +219,14 @@ def test_js_single_source():
     for v in ("极慢", "固定", "渐亮", "逐层亮"):
         assert ('"' + v + '"') not in js, v
     assert "RULES.ids" in js, "collect 须从规则岛 ids 取输入框 id"
-    for fid in ("f-grid", "f-know", "f-not", "f-criterion", "f-shotsize", "f-present"):
-        assert fid not in js, "输入框 id 不该在 JS 写死（唯一来源＝规则岛 ids）：" + fid
+    # R-9①-3：id 全集从岛派生（ids 值＋fields[*].id），岛外 JS 一个都不许出现——
+    # 写死六 id 的旧断言漏了第七个 f-cap，派生式才钉得住「凡岛里的 id 都不在 JS」。
+    all_ids = set(RULES["ids"].values()) | {spec["id"] for spec in RULES["fields"].values()}
+    for fid in sorted(all_ids):
+        assert fid not in js, "输入框 id 不该在 JS 写死（唯一来源＝规则岛）：" + fid
+    # 更狠：岛外 JS 不许任何 f- 开头的引号字面量（防新增 id 又漏网）
+    stray = re.findall(r"""["']f-[a-z]+["']""", js)
+    assert not stray, "岛外 JS 出现 f- 字面量：" + str(stray)
 
 
 def test_slot_ledger_registers_filler():
@@ -228,16 +237,32 @@ def test_slot_ledger_registers_filler():
 
 
 def test_export_escapes_cell():
-    """R-4：导出镜表行前每单元格转义——textarea 里的竖线／换行会断行错列。"""
+    """R-4/R-9②.2：导出前每单元格转义——竖线／换行（含孤立回车）／null 都归位。"""
     assert re.search(r"function escCell\(", HTML), "缺 escCell 定义"
     fn = re.search(r"function escCell\(s\)\{.*?\}", HTML, re.S).group(0)
-    assert r"/\|/g" in fn and r"/\r?\n/g" in fn, "escCell 须转义竖线并替换换行"
+    assert r"/\|/g" in fn, "escCell 须转义竖线"
+    assert r"/[\r\n]+/g" in fn, "escCell 须把换行与孤立回车都替换成空格"
+    assert "s == null" in fn, "escCell 须把 null/undefined 归空串，不写字面 undefined"
     assert "escCell(row[c])" in HTML, "导出路径未对单元格套 escCell"
 
 
 def test_no_local_denylist_dependency():
-    """R-8b：本文件不再依赖本机才有的词表文件（词表不进仓库，脱敏由 CI ⑤ 与打包器负责）。"""
+    """R-8b/R-9②.1：本文件不依赖本机才有的词表文件。钉词表文件名而非「.ci」三字符——
+    后者会把 .circleci 之类无关路径误判红；本函数名含该词，故查文件引用。词表不进仓库。"""
     src = (REPO / "tests" / "test_filler_form.py").read_text(encoding="utf-8")
-    needle = "." + "ci"
+    needle = "denylist" + ".txt"
     assert needle not in src, "test_filler_form 不该依赖本机才有的词表文件"
 
+
+def test_export_map_single_source():
+    """R-9③：三列对应（镜头方案←镜头运动／节奏←速度＋时长／机位建议←镜头起止）唯一来源
+    ＝岛 export.map，exportRow 按它填、不在 JS 另写一份；三列键都在 md_columns（缺一列红）。"""
+    mp = RULES["export"]["map"]
+    cols = RULES["export"]["md_columns"]
+    assert set(mp) == {"镜头方案", "节奏", "机位建议（参考）"}, mp
+    for col, srcs in mp.items():
+        assert col in cols, col
+        assert srcs, col
+        for f in srcs:
+            assert f in RULES["fields"], (col, f)
+    assert "RULES.export.map" in HTML, "exportRow 须真引用岛 export.map（不是死数据）"
