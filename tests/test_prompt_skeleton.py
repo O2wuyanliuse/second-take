@@ -7,8 +7,11 @@
 import hashlib
 import importlib.util
 import json
+import os
 import re
 import sys
+
+import pytest
 
 from helpers import REPO
 
@@ -44,17 +47,8 @@ def _skeleton_slots():
 
 
 def _red_strings():
-    # 现场拼，避免本用例文件自踩红串扫描
-    j = "".join
-    return [
-        j(["K", "SR"]), j(["ksr", "sdv7"]), j(["ksr-", "director-plus"]),
-        j(["ccc", "hlmnegyyy"]), j(["千", "姐"]), j(["proj-", "mirror"]),
-        j(["编", "队"]), j(["主", "人格"]), j(["写码", "小渊"]), j(["审码", "小渊"]),
-        j(["框架", "小渊"]), j(["分镜", "小渊"]), j(["分镜", "窗"]),
-        j(["学习", chr(92), "分镜"]), j(["学习", "/", "分镜"]),
-        j(["C:", chr(92), "Users", chr(92), "02"]),
-        j(["D:", chr(92), "dev", chr(92), "second-take"]),
-    ]
+    raw = os.environ.get("ST_RED_STRINGS", "")
+    return [s for s in raw.split("|") if s]
 
 
 def test_seven_slots_order_consistent():
@@ -122,6 +116,8 @@ def test_07_skeleton_unchanged():
 
 def test_new_files_no_red_strings():
     red = _red_strings()
+    if not red:
+        pytest.skip("未注入红串清单，维护侧用 ST_RED_STRINGS 跑")
     for f in (SKELETON, SAMPLE):
         text = f.read_text(encoding="utf-8")
         hit = [w for w in red if w in text]
