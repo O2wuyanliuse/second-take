@@ -166,6 +166,16 @@ def test_nv_rules_pass_good_sample():
         assert not _hits(rule, good), rule["id"]
 
 
+def test_nv4_color_temp_combo_only():
+    """R-7-3：N-V4 只拦「切/变/跳/换色温」组合，裸「色温」（双色温分段）不红。"""
+    nv4 = next(r for r in RULES["nv"] if r["id"] == "N-V4")
+    assert nv4["forbid"] == ["切光"]
+    assert not _hits(nv4, "双色温分段")
+    assert not _hits(nv4, "暖色温铺底")
+    assert _hits(nv4, "色温跳变")
+    assert _hits(nv4, "镜内切色温")
+
+
 def test_export_columns_match_mirror_header():
     mir = (REPO / "templates" / "镜表示例.md").read_text(encoding="utf-8")
     header = next(ln for ln in mir.splitlines() if ln.startswith("| 格 |"))

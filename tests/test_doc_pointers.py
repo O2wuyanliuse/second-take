@@ -21,6 +21,13 @@ def test_changelog_scope_rule_in_maintenance_doc():
     assert "内部改动写维护方法，不进 CHANGELOG" in text
 
 
+def test_jimeng_ui_size_label_honest():
+    """R-7-4：sbSize 不承诺「以项目 config 为准」（页面不读 config），按内置档位。"""
+    text = read("tools/jimeng_bench/ui/index.html")
+    assert "按内置档位" in text
+    assert "以项目 config 为准" not in text
+
+
 def test_pack_entry_marked_deprecated():
     text = read("packaging/_pack.py")
     assert "[已停用] 私库整包入口 _pack.py 不再维护；用户包请用 tools/build_public_package.py + publish_manifest.txt" in text

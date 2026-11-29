@@ -5,7 +5,7 @@
     0 ＝ 三样齐、有数据行
     1 ＝ 有 `00_原著/` 但台账缺、或三样缺、或没有数据行  ← 阻断：分格/定调不许开始
     2 ＝ 还没有 `00_原著/`  ← 提示（本库是方法仓，或项目还没建档）。**提示不是通过。**
-画幅问是信息性的，不改上面的 rc；选项与默认值来自 tools/_config.py。
+画幅问默认信息性；--gate 口径下非法画幅（✗）计入阻断 rc=1（印红字就得算红）。选项与默认值来自 tools/_config.py。
 
 用法
     python gate/_e0.py            # 查本仓库（含画幅问）
@@ -165,7 +165,7 @@ def selftest():
 
 
 def aspect_lines(root):
-    """画幅一问（信息性，不改 E0 的 rc）。返回要打印的行。"""
+    """画幅一问。返回要打印的行；非法值印 ✗（--gate 口径下 main 据此计阻断）。"""
     if _config is None:
         return ["⚠ 画幅出口不在（tools/_config.py），这一问先跳过，补上出口再问"]
     try:
@@ -231,6 +231,8 @@ def main():
     alines = aspect_lines(ROOT)
     for line in (alines[:1] if "--gate" in sys.argv else alines):
         print(line)
+    if "--gate" in sys.argv and any(ln.startswith("✗") for ln in alines):
+        rc = 1   # R-7-2：--gate 口径下非法画幅印了红字就得算红（与 A6 同口径）
     return rc
 
 

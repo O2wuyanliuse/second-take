@@ -48,6 +48,18 @@ def test_valid_choice_reads_back(sandbox):
     assert "未设画幅" not in r.stdout
 
 
+def test_parse_aspect_only_three_choices():
+    """R-7-1：只许三选项；5:4 这类正整数、全角冒号都拒。"""
+    for pick in _config.ASPECT_CHOICES:
+        assert _config.parse_aspect(pick)[2] == pick
+    for bad in ("5:4", "16\uff1a9", "4:3", "21:9"):
+        try:
+            _config.parse_aspect(bad)
+        except ValueError:
+            continue
+        raise AssertionError("应拒：%s" % bad)
+
+
 def test_read_point_is_single():
     """读取点 grep=1：tools/ 与 gate/ 源码里，带引号的键名只出现在 _config.py。"""
     pat = re.compile(r"""["']""" + _config.ASPECT_KEY + r"""["']""")
@@ -89,6 +101,25 @@ def test_e0_invalid_set_aspect_is_red(sandbox):
     r = run(sandbox, "gate/_e0.py", "--set-aspect", "16:0")
     assert r.returncode == 1
     assert "画幅值非法" in r.stdout
+
+
+def test_e0_gate_illegal_aspect_blocks(sandbox):
+    """R-7-2：--gate 口径下非法画幅印 ✗ 就算红（rc=1，与 A6 同口径）。"""
+    _e0(sandbox)
+    write(sandbox, "config.local.json", '{"%s": "16:0"}\n' % _config.ASPECT_KEY)
+    r = run(sandbox, "gate/_e0.py", "--gate")
+    assert r.returncode == 1, r.stdout
+    assert "✗" in r.stdout
+
+
+def test_e0_gate_legal_aspect_keeps_rc(sandbox):
+    """R-7-2 反向：合法画幅不改 rc（沙箱无 00_原著仍提示档 2）。"""
+    _e0(sandbox)
+    write(sandbox, "config.local.json",
+          '{"%s": "%s"}\n' % (_config.ASPECT_KEY, _config.DEFAULT_ASPECT))
+    r = run(sandbox, "gate/_e0.py", "--gate")
+    assert r.returncode == 2, r.stdout
+    assert "✗" not in r.stdout
 
 
 def test_e0_skips_question_once_output_exists(sandbox):

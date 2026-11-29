@@ -79,3 +79,9 @@ def test_gate_runs_slot():
     lines = [ln for ln in r.stdout.splitlines() if "插槽挂载" in ln]
     assert lines, r.stdout
     assert lines[0].lstrip().startswith("✅"), lines[0]
+
+
+def test_slot_registered_with_gate_flag():
+    """R-7-5：_slot.py 在 STEPS 里统一带 --gate（它本来就认这个旗标）。"""
+    src = (REPO / "gate" / "_gate.py").read_text(encoding="utf-8")
+    assert '"_slot.py", ["--gate"]' in src

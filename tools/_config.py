@@ -39,9 +39,11 @@ def load_config(root):
 
 
 def parse_aspect(label):
-    """「宽:高」→ (w, h, 规范化label)；非法 raise ValueError。"""
-    bad = ValueError("画幅值非法：%r（要「宽:高」两个正整数，如 %s）" % (label, DEFAULT_ASPECT))
-    parts = str(label).strip().split(":")
+    """「宽:高」→ (w, h, 规范化label)；非法或不在三选项内 raise ValueError。"""
+    bad = ValueError("画幅值非法：%r（要「宽:高」两个正整数，且是 %s 之一）"
+                     % (label, "／".join(ASPECT_CHOICES)))
+    s = str(label).replace("\u3000", " ").strip()   # 全角空格归一；全角冒号不认（split 半角 : 自然拒）
+    parts = s.split(":")
     if len(parts) != 2:
         raise bad
     try:
@@ -50,7 +52,10 @@ def parse_aspect(label):
         raise bad
     if w <= 0 or h <= 0:
         raise bad
-    return w, h, "%d:%d" % (w, h)
+    norm = "%d:%d" % (w, h)
+    if norm not in ASPECT_CHOICES:   # R-7-1：只许三选项，5:4 这类正整数也拒
+        raise bad
+    return w, h, norm
 
 
 def read_aspect(root):
