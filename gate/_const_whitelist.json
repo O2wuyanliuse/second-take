@@ -1,0 +1,155 @@
+{
+  "_说明": "ST 1.1.0 A2 · 画幅普查白名单（gate/_const.py 用）。每条＝file｜line（仅备注，行号会漂，定位靠 anchor）｜category｜anchor（≥12 字唯一片段，从落盘文件逐字取）。四类：config与出口默认／历史证据追记／提示词示例／UI比例枚举。覆盖判定＝普查命中行含同 file 某条 anchor。W1＝file 在但 anchor 全文找不到→「白名单条目过期」rc1；W2＝file 不在→悬空条目 rc1。新写死的比例不许进白名单——一律改调 config 出口（tools/_config.py）。时间戳误命中（如 09:16）由 _const.py 边界 pattern 排除，不登记。",
+  "entries": [
+    {
+      "file": "config.example.json",
+      "line": 4,
+      "category": "config与出口默认",
+      "anchor": "\"画幅\": \"16:9\""
+    },
+    {
+      "file": "tools/_config.py",
+      "line": 17,
+      "category": "config与出口默认",
+      "anchor": "ASPECT_CHOICES = (\"16:9\", \"9:16\", \"1:1\")"
+    },
+    {
+      "file": "tools/_config.py",
+      "line": 18,
+      "category": "config与出口默认",
+      "anchor": "DEFAULT_ASPECT = \"16:9\""
+    },
+    {
+      "file": "Agent框架/07_视觉提示词规则.md",
+      "line": 663,
+      "category": "历史证据追记",
+      "anchor": "S01-01 首帧出成了 16:9（1920×1080），直接丢进图生视频"
+    },
+    {
+      "file": "Agent框架/07_视觉提示词规则.md",
+      "line": 671,
+      "category": "历史证据追记",
+      "anchor": "项目画幅已于 10-30 定为 **16:9**"
+    },
+    {
+      "file": "Agent框架/07_视觉提示词规则.md",
+      "line": 672,
+      "category": "历史证据追记",
+      "anchor": "\"16:9 首帧丢进 9:16 视频\"当时是错的"
+    },
+    {
+      "file": "Agent框架/07_视觉提示词规则.md",
+      "line": 673,
+      "category": "历史证据追记",
+      "anchor": "本节原先把数字写死成 9:16，是旧常量留下的"
+    },
+    {
+      "file": "Agent框架/07_视觉提示词规则.md",
+      "line": 675,
+      "category": "历史证据追记",
+      "anchor": "给「场景资产」可以出 16:9（横图能裁竖，复用率高）"
+    },
+    {
+      "file": "Agent框架/07_视觉提示词规则.md",
+      "line": 690,
+      "category": "历史证据追记",
+      "anchor": "给场景资产可以出 16:9，给首帧必须同幅"
+    },
+    {
+      "file": "Agent框架/07_视觉提示词规则.md",
+      "line": 1280,
+      "category": "历史证据追记",
+      "anchor": "公示写的是「@图片1 = 首帧（**锁画幅 16:9**）」"
+    },
+    {
+      "file": "Agent框架/07_视觉提示词规则.md",
+      "line": 1323,
+      "category": "历史证据追记",
+      "anchor": "画幅一栏不要写「想要 16:9」"
+    },
+    {
+      "file": "Agent框架/07_视觉提示词规则.md",
+      "line": 1413,
+      "category": "历史证据追记",
+      "anchor": "`@图片1 = 首帧（锁画幅 16:9）` 在「全能参考」模式里"
+    },
+    {
+      "file": "Agent框架/09_E4到E6_首帧组装契约_v0.1.md",
+      "line": 104,
+      "category": "历史证据追记",
+      "anchor": "曾写着「必须是 **9:16**，不是 16:9」"
+    },
+    {
+      "file": "Agent框架/13_外部环节接入契约_v0.1.md",
+      "line": 204,
+      "category": "历史证据追记",
+      "anchor": "抓到 **6 处 `9:16`**，项目早已改 16:9（2026-10-30）"
+    },
+    {
+      "file": "Agent框架/放行表_可视化环节_v1.md",
+      "line": 122,
+      "category": "历史证据追记",
+      "anchor": "实测那次是 16:9 首帧进了 9:16 视频"
+    },
+    {
+      "file": "Agent框架/放行表_可视化环节_v1.md",
+      "line": 203,
+      "category": "历史证据追记",
+      "anchor": "**画幅已定（16:9，见 `[标准]分镜双出口` §10）**"
+    },
+    {
+      "file": "Agent框架/放行表_可视化环节_v1.md",
+      "line": 204,
+      "category": "历史证据追记",
+      "anchor": "同期连带清了两处 9:16 陈账"
+    },
+    {
+      "file": "Agent框架/20_成本度量_v1.md",
+      "line": 26,
+      "category": "提示词示例",
+      "anchor": "另一档 16:9·720p·5 秒 = 70 积分"
+    },
+    {
+      "file": "skills/ai-video-pipeline/references/stage3_语言转换.md",
+      "line": 51,
+      "category": "提示词示例",
+      "anchor": "参数 16:9 · 1920×1080 · 4 秒（示例；实际以当次调度为准）"
+    },
+    {
+      "file": "skills/character-turnaround/SKILL.md",
+      "line": 147,
+      "category": "提示词示例",
+      "anchor": "参数 16:9 · 1920×1080 · 4 秒。"
+    },
+    {
+      "file": "Agent框架/环节表_文字到可视化_v1.md",
+      "line": 473,
+      "category": "提示词示例",
+      "anchor": "16:9、1920×1080、暗部 83%、首帧差 2.3% vs 40.8%"
+    },
+    {
+      "file": "tools/jimeng_bench/ui/index.html",
+      "line": 230,
+      "category": "UI比例枚举",
+      "anchor": "['16:9',16,9],['3:4',3,4],['4:3',4,3]"
+    },
+    {
+      "file": "tools/jimeng_bench/ui/index.html",
+      "line": 239,
+      "category": "UI比例枚举",
+      "anchor": "'1.5k': {'1:1':[1080,1080], '16:9':[1920,1080]"
+    },
+    {
+      "file": "tools/jimeng_bench/ui/index.html",
+      "line": 241,
+      "category": "UI比例枚举",
+      "anchor": "'2k':   {'1:1':[1440,1440], '16:9':[2560,1440]"
+    },
+    {
+      "file": "tools/jimeng_bench/ui/index.html",
+      "line": 243,
+      "category": "UI比例枚举",
+      "anchor": "'4k':   {'1:1':[2880,2880], '16:9':[3840,2160]"
+    }
+  ]
+}

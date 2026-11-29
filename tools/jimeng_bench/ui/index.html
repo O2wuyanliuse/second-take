@@ -207,7 +207,7 @@
   <div class="sb-sum">
     <b id="sbModel">5.0Pro</b>
     <span class="dot">·</span>
-    <span id="sbSize">16:9 · 1920×1080 · 1.5k</span>
+    <span id="sbSize">画幅·尺寸以项目 config 为准</span>
     <span class="dot">·</span>
     <span id="sbNum">1 张</span>
   </div>
@@ -225,7 +225,7 @@ const STATE = { model:'5.0Pro', ratio:{a:16,b:9}, lock:true, reso:'1.5k', num:1 
 
 // 比例 = 形状。分辨率档 = 像素量。两者正交，互不改写。
 // 尺寸永远 = SIZE_TABLE[档位][比例]，切比例不动档位、切档位不动比例。
-// 9:16 不列：C01 规定漫剧帧与视频帧共用 16:9，竖屏是作废值。
+// 竖屏列不列由 config『画幅』决定（画幅以 config.local.json 为准，出口 tools/_config.py）。
 const RATIOS = [
   ['智能',0,0],['1:1',1,1],['16:9',16,9],['3:4',3,4],['4:3',4,3],
   ['3:2',3,2],['2:3',2,3],['21:9',21,9],['9:21',9,21],

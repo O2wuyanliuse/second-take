@@ -117,7 +117,7 @@ Detail and evidence for each: 见项目 `项目根/Agent框架/07_视觉提示�
 
 1. Decide existing vs new character; pick the reference set.
 2. Write the four-line prompt, keeping the body under roughly 300 Chinese characters outside the costume list.
-3. Generate at 16:9, highest resolution, 1 image. Budget 2–3 attempts.
+3. Generate at the project aspect (`config.local.json` 画幅), highest resolution, 1 image. Budget 2–3 attempts.
 4. Verify against the checklist. For any failure, read `references/failure-modes.md`.
 5. Fix **only** what failed. Do not re-word anything that already passed — every regeneration drifts, and re-litigating settled details never converges.
 
@@ -176,7 +176,7 @@ Same principle for variants: if a character gets rejected on one detail, rebuild
 
 ## Settings
 
-- Aspect ratio **16:9**. 3:4 squeezes the three figures and leaves no horizontal breathing room.
+- Aspect ratio: **project aspect** (config 画幅; landscape by default). 3:4 squeezes the three figures and leaves no horizontal breathing room.
 - Resolution: highest available.
 - Text enhancement **OFF** — any text belongs in post.
 - Image enhancement / upscale **OFF** — it erases fabric texture.
