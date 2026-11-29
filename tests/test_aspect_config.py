@@ -198,6 +198,7 @@ def test_e0_gate_block_ignores_line_prefix(monkeypatch):
     spec = importlib.util.spec_from_file_location("_e0_prefix", REPO / "gate" / "_e0.py")
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
+    monkeypatch.setattr(mod, "judge", lambda gdir: (0, "ok", []))   # R12-5f：固定 judge 返 0，不靠真仓台账
     monkeypatch.setattr(mod, "aspect_lines", lambda root: (1, ["X 前缀随你改"]))
     monkeypatch.setattr(sys, "argv", ["_e0.py", "--gate"])
     assert mod.main() == 1

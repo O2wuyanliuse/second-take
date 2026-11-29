@@ -169,6 +169,20 @@ def test_red_strings_injection_scans(monkeypatch, tmp_path, raw):
         test_new_files_no_red_strings()
 
 
+def test_red_strings_injection_scans_sample_side(monkeypatch, tmp_path):
+    """R12-5c：骨架干净／样张含假词→真用例仍须 AssertionError（钉 _scan_paths 真扫 SAMPLE）。
+    变异：_scan_paths 只扫 [SKELETON] 漏 SAMPLE→这条红。"""
+    monkeypatch.setenv("ST_RED_STRINGS", "假词甲")
+    sk = tmp_path / "skeleton.md"
+    sk.write_text("骨架干净无假词", encoding="utf-8")
+    sa = tmp_path / "sample.md"
+    sa.write_text("样张含假词甲", encoding="utf-8")
+    monkeypatch.setattr(sys.modules[__name__], "SKELETON", sk)
+    monkeypatch.setattr(sys.modules[__name__], "SAMPLE", sa)
+    with pytest.raises(AssertionError):
+        test_new_files_no_red_strings()
+
+
 def test_scan_message_hides_word(tmp_path):
     """R-9①-1：命中消息只印文件名＋序号＋词长＋sha8，不许印词本身（公开日志谁都能看）。"""
     fake = "样本假词甲乙丙"

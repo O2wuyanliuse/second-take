@@ -249,7 +249,7 @@ def test_export_escapes_cell_structure():
     fn = re.search(r"function escCell\(s\)\{.*?\}", HTML, re.S).group(0)
     assert r"/\|/g" in fn, "escCell 须转义竖线"
     assert r"/[\r\n]+/g" in fn, "escCell 须把换行与孤立回车都替换成空格"
-    assert "s == null" in fn, "escCell 须把 null/undefined 归空串，不写字面 undefined"
+    assert re.search(r's\s*==\s*null\s*\?\s*""', fn), "escCell 须把 null/undefined 归空串（返空串），不写字面 undefined"
     assert "escCell(row[c])" in HTML, "导出路径未对单元格套 escCell"
 
 
@@ -278,7 +278,10 @@ def test_export_map_single_source():
         assert srcs, col
         for f in srcs:
             assert f in RULES["fields"], (col, f)
-    assert "RULES.export.map" in HTML, "exportRow 须真引用岛 export.map（不是死数据）"
+    # R12-5b：抓 exportRow 函数体去注释行后真出现（移进注释必红），不只全文件搜
+    er = re.search(r"function exportRow\(\)\{(.*?)\n\}", HTML, re.S).group(1)
+    er_nc = "\n".join(ln for ln in er.splitlines() if not ln.strip().startswith("//"))
+    assert "RULES.export.map" in er_nc, "exportRow 函数体须真引用岛 export.map（不是死数据/注释）"
 
 
 def _path_variants(p):
@@ -367,3 +370,7 @@ def test_filler_chain_structural_closure():
     assert "Object.keys(RULES.ids)" in body, "collect 须从 RULES.ids 取 id"
     assert find_all(DOM, attrs={"id": "f-cap"}), "缺生成上限输入框 f-cap"
     assert RULES["fields"]["时长"]["unit"] == "秒", "时长单位须为秒"
+    # R12-5a：钉 validate() 真用「生成上限」做时长上限校验（整删这两行必红）
+    vbody = re.search(r"function validate\(d\)\{(.*?)\n\}", HTML, re.S).group(1)
+    assert 'd["生成上限"]' in vbody, "validate 须从 d 取生成上限"
+    assert "cap > 0 && dur > cap" in vbody, "validate 须判时长超生成上限"
