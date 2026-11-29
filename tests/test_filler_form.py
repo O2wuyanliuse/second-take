@@ -231,7 +231,7 @@ def test_js_single_source():
     for fid in sorted(all_ids):
         assert fid not in js, "输入框 id 不该在 JS 写死（唯一来源＝规则岛）：" + fid
     # 更狠：岛外 JS 不许任何 f- 开头的引号字面量（防新增 id 又漏网）
-    stray = re.findall(r"""["']f-[a-z]+["']""", js)
+    stray = re.findall(r"""["'`]f-[A-Za-z0-9_-]+["'`]""", js)
     assert not stray, "岛外 JS 出现 f- 字面量：" + str(stray)
 
 
