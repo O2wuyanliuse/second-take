@@ -86,11 +86,21 @@ def text_of(node):
     return "".join(node.parts) + "".join(text_of(c) for c in node.children)
 
 
+def _resolve_neg(pat):
+    """R-15：把岛里的 {{NEG}} 占位换成 neg_chars 常量（与 JS negRe 同口径）。"""
+    return pat.replace("{{NEG}}", RULES["neg_chars"])
+
+
 def _hits(rule, text):
-    if any(w in text for w in rule.get("forbid", [])):
+    """走真实判定路径（与 validate 同序）：forbid_pattern 优先，否则 forbid 子串；再 combo。"""
+    fp = rule.get("forbid_pattern")
+    if fp:
+        if re.search(_resolve_neg(fp), text):
+            return True
+    elif any(w in text for w in rule.get("forbid", [])):
         return True
     pat = rule.get("combo_pattern")
-    return bool(pat and re.search(pat, text))
+    return bool(pat and re.search(_resolve_neg(pat), text))
 
 
 def test_zero_external_links():
@@ -180,6 +190,42 @@ def test_nv4_color_temp_combo_only():
               "色温从暖调到冷", "把色温调到冷一点", "色温3200→5600", "色温跳变",
               "色温切变", "色温突变", "色温渐变", "机位横移，色温跳到冷",):
         assert _hits(nv4, s), s
+
+
+def test_forbid_pattern_clause_negation():
+    """R-15：forbid 子串也按小句判否定（与 combo 同一套守卫，字集补禁毋）。走真实判定
+    路径：取岛 JSON 的 forbid_pattern/combo_pattern 经 neg_chars 解析交 re（_hits 同 validate 序）。
+    必绿 11／必红 5（人格裁定＋增补逐字）。牙①删 N-V4 forbid 守卫→镜内不切光绿变红；
+    牙②删 N-V3 forbid 守卫→不要快推绿变红。"""
+    nv = {r["id"]: r for r in RULES["nv"]}
+    green = [
+        ("N-V4", "镜内不切光"), ("N-V4", "不要切光"), ("N-V1", "不绕转"),
+        ("N-V1", "镜头不环绕"), ("N-V1", "禁止绕转"), ("N-V3", "不要快推"),
+        ("N-V3", "不快推，匀速"), ("N-V4", "不承担什么：镜内不切光"),
+        ("N-V4", "禁止切色温"), ("N-V4", "禁止换成冷色温"), ("N-V4", "毋须切光"),
+    ]
+    for rid, txt in green:
+        assert not _hits(nv[rid], txt), (rid, txt)
+    red = [
+        ("N-V4", "镜内切光"), ("N-V1", "绕转"), ("N-V1", "环绕主体"),
+        ("N-V3", "快推"), ("N-V3", "把机位快推上去"),
+    ]
+    for rid, txt in red:
+        assert _hits(nv[rid], txt), (rid, txt)
+
+
+def test_neg_chars_single_source():
+    """R-15 登账：否定字集只在岛里一个常量定义（neg_chars），三条 forbid_pattern 与
+    combo_pattern 都从它拼（{{NEG}} 占位），不许各写一份字面量。"""
+    assert RULES["neg_chars"] == "不别未无莫勿没禁毋"
+    island = re.search(r'<script[^>]*id="filler-rules"[^>]*>(.*?)</script>', HTML, re.S).group(1)
+    assert island.count("不别未无莫勿没禁毋") == 1, "否定字集字面量只许出现一次（neg_chars 常量）"
+    nv = {r["id"]: r for r in RULES["nv"]}
+    for rid in ("N-V1", "N-V3", "N-V4"):
+        assert "{{NEG}}" in nv[rid]["forbid_pattern"], rid
+        assert "不别未无莫勿没" not in nv[rid]["forbid_pattern"], rid
+    assert "{{NEG}}" in nv["N-V4"]["combo_pattern"]
+    assert "不别未无莫勿没" not in nv["N-V4"]["combo_pattern"]
 
 
 def test_export_columns_match_mirror_header():
