@@ -273,6 +273,21 @@ def test_no_local_wordlist_dependency():
     assert needle not in src, "test_filler_form 不该依赖本机才有的词表文件"
 
 
+def _strip_js_comments(code):
+    """R13-5：剥 JS 注释——/* */ 块注释与 // 行注释。把真引用移进注释必红。"""
+    code = re.sub(r"/\*.*?\*/", "", code, flags=re.S)
+    code = re.sub(r"//[^\n]*", "", code)
+    return code
+
+
+def _strip_js_strings(code):
+    """R13-5：剥 JS 双/单引号字符串字面量（置空）。var _unused="RULES.export.map"
+    这种字符串死变量剥完后不剩真引用，必红——不是只搜子串。"""
+    code = re.sub(r'"(?:[^"\\]|\\.)*"', '""', code)
+    code = re.sub(r"'(?:[^'\\]|\\.)*'", "''", code)
+    return code
+
+
 def test_export_map_single_source():
     """R-9③：三列对应（镜头方案←镜头运动／节奏←速度＋时长／机位建议←镜头起止）唯一来源
     ＝岛 export.map，exportRow 按它填、不在 JS 另写一份；三列键都在 md_columns（缺一列红）。"""
@@ -289,10 +304,24 @@ def test_export_map_single_source():
         assert srcs, col
         for f in srcs:
             assert f in RULES["fields"], (col, f)
-    # R12-5b：抓 exportRow 函数体去注释行后真出现（移进注释必红），不只全文件搜
+    # R12-5b/R13-5：抓 exportRow 函数体，剥 // 与 /* */ 注释＋字符串字面量后真出现
+    #    （移进块注释、或写成 var _unused="RULES.export.map" 字符串死变量都必红），不只搜子串
     er = re.search(r"function exportRow\(\)\{(.*?)\n\}", HTML, re.S).group(1)
-    er_nc = "\n".join(ln for ln in er.splitlines() if not ln.strip().startswith("//"))
-    assert "RULES.export.map" in er_nc, "exportRow 函数体须真引用岛 export.map（不是死数据/注释）"
+    er_nc = _strip_js_strings(_strip_js_comments(er))
+    assert "RULES.export.map" in er_nc, "exportRow 函数体须真引用岛 export.map（不是死数据/注释/字符串死变量）"
+
+
+def test_export_map_dead_forms_rejected():
+    """R13-5：/* RULES.export.map */ 块注释与 var _unused="RULES.export.map"; 字符串死变量
+    两种写法剥完后都不剩真引用——证明 R12-5b 的牙不是只搜子串（审码 D-2）。"""
+    forms = [
+        'function exportRow(){\n  /* RULES.export.map */\n  var x = 1;\n}',
+        'function exportRow(){\n  var _unused="RULES.export.map";\n  var x = 1;\n}',
+    ]
+    for src in forms:
+        body = re.search(r"function exportRow\(\)\{(.*?)\n\}", src, re.S).group(1)
+        cleaned = _strip_js_strings(_strip_js_comments(body))
+        assert "RULES.export.map" not in cleaned, cleaned
 
 
 def _path_variants(p):
@@ -381,7 +410,9 @@ def test_filler_chain_structural_closure():
     assert "Object.keys(RULES.ids)" in body, "collect 须从 RULES.ids 取 id"
     assert find_all(DOM, attrs={"id": "f-cap"}), "缺生成上限输入框 f-cap"
     assert RULES["fields"]["时长"]["unit"] == "秒", "时长单位须为秒"
-    # R12-5a：钉 validate() 真用「生成上限」做时长上限校验（整删这两行必红）
+    # R12-5a/R13-5：钉 validate() 真用「生成上限」做时长上限校验——先剥 // 与 /* */ 注释
+    #    （移进注释必红），再用容空格、容单双引号的正则（整删/改写法必红）
     vbody = re.search(r"function validate\(d\)\{(.*?)\n\}", HTML, re.S).group(1)
-    assert 'd["生成上限"]' in vbody, "validate 须从 d 取生成上限"
-    assert "cap > 0 && dur > cap" in vbody, "validate 须判时长超生成上限"
+    vbody = _strip_js_comments(vbody)
+    assert re.search(r"d\[\s*[\"']生成上限[\"']\s*\]", vbody), "validate 须从 d 取生成上限"
+    assert re.search(r"cap\s*>\s*0\s*&&\s*dur\s*>\s*cap", vbody), "validate 须判时长超生成上限"
