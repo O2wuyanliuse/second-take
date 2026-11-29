@@ -302,3 +302,14 @@ def test_no_local_paths_in_html():
             continue  # 非 git 工作树 repo 为空：空串恒在 low 里会假红，跳过该路径
         for v in (p, p.replace("\\", "/"), p.replace("\\", "\\\\")):
             assert v.lower() not in low, v
+
+
+def test_filler_chain_structural_closure():
+    """F8：无 node 做不了 JS 端到端，改钉链式结构闭环四条——生成上限进岛 ids、
+    collect 从岛 ids 取、HTML 有 f-cap 输入框、时长单位是秒。删任一条必红。
+    JS 内校验无端到端测试（已知弱处，见维护方法）。"""
+    assert "生成上限" in RULES["ids"], "生成上限须登记进规则岛 ids"
+    body = re.search(r"function collect\(\)\{(.*?)\n\}", HTML, re.S).group(1)
+    assert "Object.keys(RULES.ids)" in body, "collect 须从 RULES.ids 取 id"
+    assert find_all(DOM, attrs={"id": "f-cap"}), "缺生成上限输入框 f-cap"
+    assert RULES["fields"]["时长"]["unit"] == "秒", "时长单位须为秒"
