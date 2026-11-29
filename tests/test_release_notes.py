@@ -58,8 +58,14 @@ def test_reverse_missing_notes_fails(tmp_path):
     cmd = 'test -f "$1" || { echo "::error::缺发版说明"; exit 1; }'
     present = tmp_path / "v1.1.0.md"
     present.write_text("x", encoding="utf-8")
-    ok = subprocess.run([bash, "-c", cmd, "_", present.as_posix()], capture_output=True, text=True)
+    ok = subprocess.run(
+        [bash, "-c", cmd, "_", present.as_posix()],
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
+    )
     assert ok.returncode == 0
-    bad = subprocess.run([bash, "-c", cmd, "_", (tmp_path / "absent.md").as_posix()], capture_output=True, text=True)
+    bad = subprocess.run(
+        [bash, "-c", cmd, "_", (tmp_path / "absent.md").as_posix()],
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
+    )
     assert bad.returncode != 0
     assert "缺发版说明" in bad.stdout
