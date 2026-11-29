@@ -165,13 +165,14 @@ def selftest():
 
 
 def aspect_lines(root):
-    """画幅一问。返回 (rc, lines)：rc=1 非法画幅（--gate 口径下 main 据此计阻断），否则 0。
+    """画幅一问。返回 (rc, lines)：rc=1 非法画幅（--gate 口径下 main 据此计阻断），
+    rc=2 画幅出口不在（提示，不算绿），否则 0。
 
     R-9c ②.4：阻断由这里返回的结构化 rc 决定，不再靠 main 反推文案前缀——
     改 ✗ 文案不影响判定（印红字只是给人看，判据是 rc）。
     """
     if _config is None:
-        return 0, ["⚠ 画幅出口不在（tools/_config.py），这一问先跳过，补上出口再问"]
+        return 2, ["⚠ 画幅出口不在（tools/_config.py），这一问没法问——补包再跑"]
     try:
         data = _config.load_config(root)
     except ValueError as exc:

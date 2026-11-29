@@ -153,6 +153,18 @@ def test_e0_gate_block_ignores_line_prefix(monkeypatch):
     assert mod.main() == 1
 
 
+def test_e0_aspect_lines_missing_config_is_hint(monkeypatch):
+    """人格§六②：画幅出口不在（_config None）→ rc=2 提示，不算绿（0）。"""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("_e0_noconfig", REPO / "gate" / "_e0.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    monkeypatch.setattr(mod, "_config", None)
+    arc, lines = mod.aspect_lines(str(REPO))
+    assert arc == 2, (arc, lines)
+    assert "画幅出口不在" in lines[0]
+
+
 def test_e0_skips_question_once_output_exists(sandbox):
     _e0(sandbox)
     run(sandbox, "gate/_e0.py", "--set-aspect", _config.DEFAULT_ASPECT)
