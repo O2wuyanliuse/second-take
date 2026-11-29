@@ -82,6 +82,20 @@ def test_gate_runs_slot():
 
 
 def test_slot_registered_with_gate_flag():
-    """R-7-5：_slot.py 在 STEPS 里统一带 --gate（它本来就认这个旗标）。"""
-    src = (REPO / "gate" / "_gate.py").read_text(encoding="utf-8")
-    assert '"_slot.py", ["--gate"]' in src
+    """R-9d ②.5：行为断言——_slot.py 真在 _gate.STEPS 里且带 --gate（不钉源码字符串）。"""
+    import sys
+    gate_dir = str(REPO / "gate")
+    if gate_dir not in sys.path:
+        sys.path.insert(0, gate_dir)   # _gate.py 顶层 import _pname（同目录模块）
+    spec = importlib.util.spec_from_file_location("st_gate_steps", REPO / "gate" / "_gate.py")
+    gate = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(gate)
+    assert ("插槽挂载", "_slot.py", ["--gate"]) in gate.STEPS
+
+
+def test_ledger_missing_gate_rc2(tmp_path):
+    """R-9d ②.5：缺台账时 --gate 口径仍给 2（提示不判红），实测子进程 rc。"""
+    repo = new_repo(tmp_path / "repo")
+    copy_into(repo, "gate/_slot.py")
+    r = run(repo, "gate/_slot.py", "--gate")
+    assert r.returncode == 2, r.stdout + r.stderr
