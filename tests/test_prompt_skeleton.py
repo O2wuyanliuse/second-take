@@ -48,7 +48,9 @@ def _skeleton_slots():
 
 def _red_strings():
     raw = os.environ.get("ST_RED_STRINGS", "")
-    return [s for s in (x.strip() for x in re.split(r"[|\r\n]+", raw)) if s]
+    # # 开头是注释行（词表格式同 _leakscan.py），跳过——否则 # 会被当 1 字红串
+    # 命中骨架／样张的 Markdown 标题（审码 R-1）。
+    return [s for s in (x.strip() for x in re.split(r"[|\r\n]+", raw)) if s and not s.startswith("#")]
 
 
 def _scan_paths(paths, red):
@@ -177,3 +179,15 @@ def test_red_strings_empty_skips(monkeypatch):
     monkeypatch.setenv("ST_RED_STRINGS", "")
     with pytest.raises(pytest.skip.Exception):
         test_new_files_no_red_strings()
+
+
+def test_red_strings_skips_comments(monkeypatch):
+    """审码 R-1：# 开头是注释行，跳过；裸 # 分隔行也跳过，不当 1 字红串。"""
+    monkeypatch.setenv("ST_RED_STRINGS", "# 说明\n假词甲\n#\n假词乙\n")
+    assert _red_strings() == ["假词甲", "假词乙"]
+
+
+def test_new_files_no_red_with_commented_list(monkeypatch):
+    """审码 R-1：带注释的词表注入，真用例不红（注释里的 # 不命中 Markdown 标题）。"""
+    monkeypatch.setenv("ST_RED_STRINGS", "# 注释行\n#\n假词甲\n")
+    test_new_files_no_red_strings()  # 假词甲不在骨架／样张 → 不红不 skip
