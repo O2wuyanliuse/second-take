@@ -165,6 +165,12 @@ def test_nv4_color_temp_combo_only():
     assert _hits(nv4, "色温从暖切到冷")
     assert _hits(nv4, "色温3200→5600")
     assert _hits(nv4, "色温3200->5600")
+    # F5：否定／恒定说法不红（色温不变／别变／恒定／不带变）
+    for s in ("色温不变", "色温别变", "色温恒定", "色温不带变"):
+        assert not _hits(nv4, s), s
+    # F5：切变／跳变／突变／渐变照红
+    for s in ("色温切变", "色温跳变", "色温突变", "色温渐变"):
+        assert _hits(nv4, s), s
 
 
 def test_export_columns_match_mirror_header():
