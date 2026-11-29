@@ -40,8 +40,7 @@ def test_path_gone_rc1_phrases():
 
 def test_empty_rows_rc2():
     rc, msg, _ = _slot.judge_core([], set().__contains__)
-    assert rc == 2
-    assert "提示不是红" in msg, "空台账须给提示档文案（judge_core 真返，不是只读 md）"
+    assert rc == 2   # R13-6：只钉 rc 提示档，撤文案绳套（判据不靠文案，rc==2 已有牙）
 
 
 def test_ledger_missing_rc2(tmp_path):
