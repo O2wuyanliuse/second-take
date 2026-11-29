@@ -111,7 +111,6 @@ def test_e0_gate_illegal_aspect_blocks(sandbox):
     write(sandbox, "config.local.json", '{"%s": "16:0"}\n' % _config.ASPECT_KEY)
     r = run(sandbox, "gate/_e0.py", "--gate")
     assert r.returncode == 1, r.stdout
-    assert "✗" in r.stdout
 
 
 def test_e0_gate_legal_aspect_keeps_rc(sandbox):
@@ -133,11 +132,25 @@ def test_e0_aspect_lines_returns_structured_rc(sandbox):
     write(sandbox, "config.local.json", '{"%s": "16:0"}\n' % _config.ASPECT_KEY)
     arc, lines = mod.aspect_lines(str(sandbox))
     assert arc == 1, (arc, lines)
-    assert any("✗" in ln for ln in lines)
     write(sandbox, "config.local.json",
           '{"%s": "%s"}\n' % (_config.ASPECT_KEY, _config.DEFAULT_ASPECT))
     arc2, lines2 = mod.aspect_lines(str(sandbox))
     assert arc2 == 0, (arc2, lines2)
+
+
+def test_e0_gate_block_ignores_line_prefix(monkeypatch):
+    """R-11 F2／审码 R-2：--gate 阻断由结构化 rc 决定，与文案前缀无关。
+
+    把 aspect_lines monkeypatch 成 (1, ['X 前缀随你改'])（无 ✗），走 main(['--gate'])
+    仍须 rc=1。若 main 改回反推 ✗ 前缀，这条红——钉住结构化接线不退化。
+    """
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("_e0_prefix", REPO / "gate" / "_e0.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    monkeypatch.setattr(mod, "aspect_lines", lambda root: (1, ["X 前缀随你改"]))
+    monkeypatch.setattr(sys, "argv", ["_e0.py", "--gate"])
+    assert mod.main() == 1
 
 
 def test_e0_skips_question_once_output_exists(sandbox):
