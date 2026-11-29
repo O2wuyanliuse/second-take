@@ -1,0 +1,225 @@
+# -*- coding: utf-8 -*-
+"""填表器（E3-0）的用例：DOM 解析＋JSON 规则岛，零 node 依赖、随处可复跑。
+
+落点写码定（方案许 DOM 解析或 node 侧）：本机与 CI 都无 node，故用纯 Python
+html.parser 解析 DOM；枚举/禁则/导出列的唯一来源＝filler-rules 数据岛。
+行为断言走规则数据：N-V 的 forbid/combo_pattern 用 re 对坏/好样本实测。
+"""
+
+import json
+import re
+from html.parser import HTMLParser
+
+from helpers import REPO
+
+FILLER_REL = "Agent框架/[视图]调度精修填表器.html"
+HTML = (REPO / FILLER_REL).read_text(encoding="utf-8")
+
+
+class _Node:
+    def __init__(self, tag, attrs):
+        self.tag = tag
+        self.attrs = dict(attrs)
+        self.children = []
+        self.parts = []
+
+
+class _DOM(HTMLParser):
+    VOID = {"meta", "input", "br", "hr", "img", "link"}
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.root = _Node("root", [])
+        self.stack = [self.root]
+
+    def handle_starttag(self, tag, attrs):
+        node = _Node(tag, attrs)
+        self.stack[-1].children.append(node)
+        if tag not in self.VOID:
+            self.stack.append(node)
+
+    def handle_startendtag(self, tag, attrs):
+        self.stack[-1].children.append(_Node(tag, attrs))
+
+    def handle_endtag(self, tag):
+        for i in range(len(self.stack) - 1, 0, -1):
+            if self.stack[i].tag == tag:
+                del self.stack[i:]
+                break
+
+    def handle_data(self, data):
+        self.stack[-1].parts.append(data)
+
+
+DOM = _DOM()
+DOM.feed(HTML)
+DOM.close()
+
+RULES = json.loads(re.search(r'<script[^>]*id="filler-rules"[^>]*>(.*?)</script>', HTML, re.S).group(1))
+
+EXPECTED_ENUM = {
+    "镜头运动": ["固定", "推", "拉", "摇", "移", "升", "降"],
+    "速度": ["极慢", "慢", "中"],
+    "主体运动": ["静止", "微动", "位移"],
+    "光变化": ["无", "渐亮", "逐层亮"],
+}
+
+
+def _walk(node):
+    yield node
+    for child in node.children:
+        yield from _walk(child)
+
+
+def find_all(dom, tag=None, attrs=None):
+    out = []
+    for n in _walk(dom.root):
+        if tag is not None and n.tag != tag:
+            continue
+        if attrs and any(n.attrs.get(k) != v for k, v in attrs.items()):
+            continue
+        out.append(n)
+    return out
+
+
+def text_of(node):
+    return "".join(node.parts) + "".join(text_of(c) for c in node.children)
+
+
+def _hits(rule, text):
+    if any(w in text for w in rule.get("forbid", [])):
+        return True
+    pat = rule.get("combo_pattern")
+    return bool(pat and re.search(pat, text))
+
+
+def _denylist_words():
+    p = REPO / ".ci" / "denylist.txt"
+    if not p.exists():
+        return []
+    out = []
+    for ln in p.read_text(encoding="utf-8").splitlines():
+        s = ln.strip()
+        if s and not s.startswith("#") and not s.startswith("["):
+            out.append(s)
+    return out
+
+
+def test_zero_external_links():
+    low = HTML.lower()
+    for bad in ("http://", "https://", "src=", "href=", "<link", "@import", "url("):
+        assert bad not in low, bad
+
+
+def test_four_required_columns_and_sections():
+    assert RULES["required"] == ["多知道什么", "不承担什么", "判据", "运动六字段"]
+    for col in RULES["required"]:
+        assert find_all(DOM, "section", {"data-col": col}), col
+    for tid in ("f-know", "f-not", "f-criterion"):
+        assert find_all(DOM, "textarea", {"id": tid}), tid
+
+
+def test_export_button_initially_disabled():
+    btns = find_all(DOM, "button", {"id": "export"})
+    assert len(btns) == 1
+    assert "disabled" in btns[0].attrs
+
+
+def test_enum_options_verbatim_and_single_select():
+    for name, want in EXPECTED_ENUM.items():
+        spec = RULES["fields"][name]
+        assert spec["enum"] == want, name
+        sels = find_all(DOM, "select", {"id": spec["id"]})
+        assert len(sels) == 1, name
+        assert "multiple" not in sels[0].attrs, name
+        opts = [text_of(c).strip() for c in sels[0].children if c.tag == "option"]
+        assert opts == want, name
+    assert "快" not in EXPECTED_ENUM["速度"]
+
+
+def test_six_fields_hints():
+    f = RULES["fields"]
+    assert set(f) == {"镜头运动", "镜头起止", "速度", "主体运动", "光变化", "时长"}
+    assert f["镜头起止"]["hint"] == "起止都要能对上静态分镜的机位表"
+    assert "变化必须在前 2/3 完成" in f["时长"]["hint"]
+    assert "≤ 生成上限" in f["时长"]["hint"]
+    assert f["速度"]["note"] == "无「快」这个档"
+    assert f["镜头运动"]["note"] == "一次只许一个方向"
+    assert "起止都要能对上静态分镜的机位表" in HTML
+    assert "变化必须在前 2/3 完成" in HTML
+
+
+def test_nv_rules_catch_bad_samples():
+    nv = {r["id"]: r for r in RULES["nv"]}
+    assert set(nv) == {"N-V1", "N-V2", "N-V3", "N-V4"}
+    assert _hits(nv["N-V1"], "绕转主体一圈")
+    assert _hits(nv["N-V1"], "orbit around the subject")
+    assert _hits(nv["N-V2"], "推＋摇")
+    assert _hits(nv["N-V2"], "升＋移")
+    assert _hits(nv["N-V3"], "快推至面部")
+    assert _hits(nv["N-V4"], "镜内切光换暖色温")
+
+
+def test_nv_rules_pass_good_sample():
+    good = "机位从全景缓缓推至中近景，主体肩背微动，光渐亮"
+    for rule in RULES["nv"]:
+        assert not _hits(rule, good), rule["id"]
+
+
+def test_export_columns_match_mirror_header():
+    mir = (REPO / "templates" / "镜表示例.md").read_text(encoding="utf-8")
+    header = next(ln for ln in mir.splitlines() if ln.startswith("| 格 |"))
+    names = [c.strip() for c in header.strip().strip("|").split("|")]
+    assert len(names) == 17, names
+    four = ["多知道什么", "不承担什么", "判据", "运动六字段"]
+    allowed = set(names) | set(four)
+    cols = RULES["export"]["md_columns"]
+    assert set(cols) <= allowed, cols
+    for must in ["格", "景别", "呈现"] + four:
+        assert must in cols, must
+    assert RULES["export"]["json_copy"] is True
+
+
+def test_project_words_absent():
+    words = ["漫剧", "第二口", "本项目"] + _denylist_words()
+    hit = [w for w in words if w in HTML]
+    assert not hit, hit
+
+
+def test_private_paths_absent():
+    variants = ["proj-" + "mirror"]
+    for sep in (chr(92), "/"):
+        variants.append("C:" + sep + "Users" + sep + "02")
+        variants.append("D:" + sep + "dev" + sep + "second-take")
+    low = HTML.lower()
+    hit = [v for v in variants if v.lower() in low]
+    assert not hit, hit
+
+
+def test_header_comment_sanitized():
+    assert HTML.lstrip().startswith("<!--")
+    head = HTML.split("-->", 1)[0]
+    assert "取值来自项目内已定稿的 E3 四栏镜表" in head
+    assert "样例见 templates/镜表示例.md" in head
+    assert "抽取日期" in head
+    assert "只取值不改写" in head
+
+
+def test_js_single_source():
+    m = re.search(r"<script>(.*?)</script>", HTML, re.S)
+    assert m, "no plain <script> block"
+    js = m.group(1)
+    assert 'getElementById("filler-rules")' in js
+    assert "JSON.parse" in js
+    for ref in ("RULES.required", "RULES.nv", "RULES.exit_required", "RULES.fields", "RULES.export"):
+        assert ref in js, ref
+    assert "disabled" in js
+    for v in ("极慢", "固定", "渐亮", "逐层亮"):
+        assert ('"' + v + '"') not in js, v
+
+
+def test_slot_ledger_registers_filler():
+    assert (REPO / FILLER_REL).is_file()
+    led = (REPO / "Agent框架" / "插槽挂载.md").read_text(encoding="utf-8")
+    row = next(ln for ln in led.splitlines() if ln.startswith("| S3 |"))
+    assert FILLER_REL in row, row

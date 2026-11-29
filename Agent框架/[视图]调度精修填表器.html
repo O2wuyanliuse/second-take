@@ -1,0 +1,205 @@
+<!--
+  [视图]调度精修填表器 · E3-0 单格调度语句
+  取值来自项目内已定稿的 E3 四栏镜表（样例见 templates/镜表示例.md）。
+  抽取日期：2026-11-30。只取值不改写。
+  离线单文件：双击打开（file://），零外链、零网络请求、无外部依赖。
+  运动六字段取值逐字取自标准 §5；导出列名与 templates/镜表示例.md 表头一一对应（取 E3-0 相关列＋四栏）。
+  规则唯一来源＝下方 filler-rules 数据岛；页面脚本只是薄解释器，不许在脚本里另写一份枚举。
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>调度精修填表器 · E3-0</title>
+<style>
+body{font-family:system-ui,"Segoe UI","Microsoft YaHei",sans-serif;max-width:860px;margin:24px auto;padding:0 16px;color:#222;line-height:1.6}
+h1{font-size:22px}h1 small{font-size:13px;color:#666;font-weight:normal}
+section{border:1px solid #ddd;border-radius:8px;padding:12px 16px;margin:12px 0}
+section>h2{font-size:15px;margin:0 0 8px}
+label{display:block;margin:8px 0}
+input[type=text],input[type=number],textarea,select{width:100%;box-sizing:border-box;padding:6px 8px;border:1px solid #bbb;border-radius:6px;font:inherit}
+textarea{min-height:64px;resize:vertical}
+.hint{color:#666;font-size:13px}.note{color:#8a6d00;font-size:13px}
+.err{color:#b00020;font-size:14px}
+.ok{color:#1a7f37;font-size:14px}
+button{padding:8px 20px;font:inherit;border-radius:6px;border:1px solid #1a7f37;background:#1a7f37;color:#fff;cursor:pointer}
+button:disabled{background:#bbb;border-color:#bbb;cursor:not-allowed}
+pre{background:#f6f8fa;border:1px solid #ddd;border-radius:6px;padding:10px;overflow-x:auto;font-size:13px}
+.row2{display:flex;gap:12px}.row2>label{flex:1}
+</style>
+</head>
+<body>
+<h1>调度精修填表器 <small>E3-0 · 单格调度语句 · 离线单文件</small></h1>
+<p class="hint">四栏全必填（多知道什么／不承担什么／判据／运动六字段），空栏禁导出并报哪栏空。运动六字段取值逐字取自标准 §5（只取值不改写）。导出前自动跑 N-V1–N-V4 自检，命中即红、禁导出。</p>
+
+<section>
+<h2>格（镜表行键）</h2>
+<label>格 <input type="text" id="f-grid" placeholder="如 S-01（场内唯一，跨场写 S03-T05）"></label>
+</section>
+
+<section data-col="多知道什么">
+<h2>多知道什么</h2>
+<label>这一拍之后观众多知道一件什么（一格只准一条）<textarea id="f-know"></textarea></label>
+</section>
+
+<section data-col="不承担什么">
+<h2>不承担什么</h2>
+<label>这一格不承担什么，由哪一格承担<textarea id="f-not"></textarea></label>
+</section>
+
+<section data-col="判据">
+<h2>判据</h2>
+<label>效果型判据：答不出「多知道了什么」＝废格<textarea id="f-criterion"></textarea></label>
+</section>
+
+<section data-col="运动六字段">
+<h2>运动六字段（取值逐字自标准 §5）</h2>
+<label>镜头运动
+<select id="f-motion"><option>固定</option><option>推</option><option>拉</option><option>摇</option><option>移</option><option>升</option><option>降</option></select>
+<span class="note">一次只许一个方向</span></label>
+<label>镜头起止 <input type="text" id="f-startend" placeholder="从什么机位到什么机位">
+<span class="hint">起止都要能对上静态分镜的机位表</span></label>
+<label>速度
+<select id="f-speed"><option>极慢</option><option>慢</option><option>中</option></select>
+<span class="note">无「快」这个档</span></label>
+<label>主体运动
+<select id="f-subject"><option>静止</option><option>微动</option><option>位移</option></select>
+<span class="note">人只写「肩背微动」，不写表演</span></label>
+<label>光变化
+<select id="f-light"><option>无</option><option>渐亮</option><option>逐层亮</option></select></label>
+<label>时长（秒） <input type="number" id="f-duration" min="0.1" step="0.1">
+<span class="hint">≤ 生成上限；变化必须在前 2/3 完成</span></label>
+<label>生成上限（秒，选填；填了则时长不许超过它） <input type="number" id="f-cap" min="0.1" step="0.1"></label>
+</section>
+
+<section>
+<h2>E3-0 出口追加：景别／呈现两列填齐</h2>
+<div class="row2">
+<label>景别 <input type="text" id="f-shotsize" placeholder="如 中近景／全景／特写（见镜表示例）"></label>
+<label>呈现 <input type="text" id="f-present" placeholder="如 清晰／剪影（见镜表示例）"></label>
+</div>
+<p class="hint">两列填齐才许导出（E3-1 按 §8.1.1 矩阵推资产需求清单要用）。</p>
+</section>
+
+<div id="errors" role="alert"></div>
+<p><button id="export" disabled>导出（md 行＋json 双份）</button></p>
+<p class="hint">导出列名对应镜表表头：格／镜头方案／景别／呈现／节奏／机位建议（参考）＋四栏。动不动／变化属 E2 批注层，本表不代填；六字段原值进「运动六字段」栏。</p>
+<h2>md 行（贴回镜表）</h2>
+<pre id="out-md"></pre>
+<h2>json</h2>
+<pre id="out-json"></pre>
+
+<script type="application/json" id="filler-rules">
+{
+  "required": ["多知道什么", "不承担什么", "判据", "运动六字段"],
+  "exit_required": ["景别", "呈现"],
+  "fields": {
+    "镜头运动": {"id": "f-motion", "enum": ["固定", "推", "拉", "摇", "移", "升", "降"], "note": "一次只许一个方向"},
+    "镜头起止": {"id": "f-startend", "kind": "text", "hint": "起止都要能对上静态分镜的机位表"},
+    "速度": {"id": "f-speed", "enum": ["极慢", "慢", "中"], "note": "无「快」这个档"},
+    "主体运动": {"id": "f-subject", "enum": ["静止", "微动", "位移"], "note": "人只写「肩背微动」，不写表演"},
+    "光变化": {"id": "f-light", "enum": ["无", "渐亮", "逐层亮"]},
+    "时长": {"id": "f-duration", "kind": "number", "unit": "秒", "hint": "≤ 生成上限；变化必须在前 2/3 完成"}
+  },
+  "nv": [
+    {"id": "N-V1", "forbid": ["绕转", "orbit", "环绕"], "msg": "不许绕转：一转就穿帮，背面没有资产"},
+    {"id": "N-V2", "combo_pattern": "(推|拉|摇|移|升|降)\\s*[+＋和与]\\s*(推|拉|摇|移|升|降)", "msg": "不许两个方向同时动（推＋摇、升＋移）：模型会撕"},
+    {"id": "N-V3", "forbid": ["快推"], "msg": "不许快推：糊且丢分辨率"},
+    {"id": "N-V4", "forbid": ["切光", "色温"], "msg": "不许在镜内切光色温：一变前后段接不上"}
+  ],
+  "export": {
+    "md_columns": ["格", "镜头方案", "景别", "呈现", "节奏", "机位建议（参考）", "多知道什么", "不承担什么", "判据", "运动六字段"],
+    "json_copy": true,
+    "map": {"镜头方案": "镜头运动", "节奏": "速度＋时长", "机位建议（参考）": "镜头起止"}
+  }
+}
+</script>
+<script>
+"use strict";
+var RULES = JSON.parse(document.getElementById("filler-rules").textContent);
+function val(id){ return document.getElementById(id).value; }
+function collect(){
+  var motion = {};
+  Object.keys(RULES.fields).forEach(function(name){ motion[name] = val(RULES.fields[name].id); });
+  return {"格": val("f-grid"), "多知道什么": val("f-know"), "不承担什么": val("f-not"),
+          "判据": val("f-criterion"), "景别": val("f-shotsize"), "呈现": val("f-present"), "motion": motion};
+}
+function validate(d){
+  var errs = [];
+  if (!d["格"].trim()) errs.push("格 空");
+  RULES.required.forEach(function(k){
+    if (k === "运动六字段"){
+      Object.keys(RULES.fields).forEach(function(name){
+        var spec = RULES.fields[name];
+        var v = String(d.motion[name] || "").trim();
+        if (!v) errs.push("运动六字段・" + name + " 空");
+        else if (spec.enum && spec.enum.indexOf(v) < 0) errs.push(name + " 值在枚举外：" + v);
+      });
+      var dur = parseFloat(d.motion["时长"]);
+      if (!(dur > 0)) errs.push("时长须为正数（秒）");
+      var cap = parseFloat(val("f-cap"));
+      if (cap > 0 && dur > cap) errs.push("时长 " + dur + " 秒超过生成上限 " + cap + " 秒");
+    } else if (!String(d[k] || "").trim()) errs.push(k + " 空");
+  });
+  RULES.exit_required.forEach(function(k){ if (!String(d[k] || "").trim()) errs.push(k + " 空（E3-0 出口：两列填齐）"); });
+  var text = [d.motion["镜头起止"], d["多知道什么"], d["不承担什么"], d["判据"]].join("\n");
+  RULES.nv.forEach(function(rule){
+    var hit = false;
+    if (rule.forbid) hit = rule.forbid.some(function(w){ return text.indexOf(w) >= 0; });
+    if (!hit && rule.combo_pattern) hit = new RegExp(rule.combo_pattern).test(text);
+    if (hit) errs.push(rule.id + " " + rule.msg);
+  });
+  return errs;
+}
+function updateGate(){
+  var errs = validate(collect());
+  var btn = document.getElementById("export");
+  btn.disabled = errs.length > 0;
+  var box = document.getElementById("errors");
+  box.textContent = "";
+  if (errs.length){
+    errs.forEach(function(e){
+      var div = document.createElement("div");
+      div.className = "err";
+      div.textContent = "✗ " + e;
+      box.appendChild(div);
+    });
+  } else {
+    var ok = document.createElement("div");
+    ok.className = "ok";
+    ok.textContent = "✅ 自检通过：四栏填齐、六字段在枚举内、N-V1–N-V4 无命中。";
+    box.appendChild(ok);
+  }
+}
+function exportRow(){
+  var d = collect();
+  var m = d.motion;
+  var row = {
+    "格": d["格"],
+    "镜头方案": m["镜头运动"],
+    "景别": d["景别"],
+    "呈现": d["呈现"],
+    "节奏": m["速度"] + "，" + m["时长"] + " 秒",
+    "机位建议（参考）": m["镜头起止"],
+    "多知道什么": d["多知道什么"],
+    "不承担什么": d["不承担什么"],
+    "判据": d["判据"],
+    "运动六字段": Object.keys(RULES.fields).map(function(k){ return k + "=" + m[k]; }).join("；")
+  };
+  var cols = RULES.export.md_columns;
+  document.getElementById("out-md").textContent = "| " + cols.map(function(c){ return row[c]; }).join(" | ") + " |";
+  document.getElementById("out-json").textContent = JSON.stringify(row, null, 2);
+}
+Array.prototype.forEach.call(document.querySelectorAll("input, textarea, select"), function(el){
+  el.addEventListener("input", updateGate);
+  el.addEventListener("change", updateGate);
+});
+document.getElementById("export").addEventListener("click", function(){
+  if (validate(collect()).length){ updateGate(); return; }
+  exportRow();
+});
+updateGate();
+</script>
+</body>
+</html>
