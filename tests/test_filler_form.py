@@ -278,9 +278,7 @@ def test_header_comment_sanitized():
 
 
 def test_js_single_source():
-    m = re.search(r"<script>(.*?)</script>", HTML, re.S)
-    assert m, "no plain <script> block"
-    js = m.group(1)
+    js = _exec_script_code(HTML)   # R21-6：读所有可执行 script 拼接，不只第一段
     assert 'getElementById("filler-rules")' in js
     assert "JSON.parse" in js
     for ref in ("RULES.required", "RULES.nv", "RULES.exit_required", "RULES.fields", "RULES.export"):
@@ -389,10 +387,12 @@ def _scan_regex(code, i):
     j, n, in_class = i + 1, len(code), False
     while j < n:
         c = code[j]
-        if c == "\\":
-            j += 2; continue
         if c == "\n":
             return None
+        if c == "\\":
+            if j + 1 >= n or code[j + 1] == "\n":
+                return None   # R21-3.2：反斜杠后是换行＝跨行，保守不剥（防 j+=2 吞掉换行）
+            j += 2; continue
         if c == "[":
             in_class = True
         elif c == "]":
@@ -407,8 +407,24 @@ def _scan_regex(code, i):
 
 
 def _regex_start(prev, out, regex_prev):
-    """R19-1b：/ 是否正则起点——prev 属起点集（补 + - * % ~ ^ > < ) ）或行首，
-    或前词是关键字（带词边界，防 avoid→void／lowercase→case 误认）。值态哨兵不算。"""
+    """R19-1b／R21-3：/ 是否正则起点——prev 属起点集（补 + - * % ~ ^ > < ) ）或文本首
+    （prev=="" 只整段文本开头成立，不随换行重置），或前词是关键字（带词边界，防
+    avoid→void／lowercase→case 误认）。值态哨兵不算。prev==")" 须分辨：控制流括号
+    if(ok)/re/ 后是正则，分组括号 (a+b)/2 后是除法（R21-3.1，向前找匹配 ( 看前词）。"""
+    if prev == ")":
+        tail = "".join(out).rstrip()
+        depth, k = 0, len(tail) - 1
+        while k >= 0:
+            if tail[k] == ")":
+                depth += 1
+            elif tail[k] == "(":
+                depth -= 1
+                if depth == 0:
+                    break
+            k -= 1
+        if k >= 0 and re.search(r"\b(?:if|while|for|switch|catch|with)$", tail[:k].rstrip()):
+            return True
+        return False
     if prev == "" or prev in regex_prev:
         return True
     if prev.isalpha():
@@ -459,6 +475,18 @@ def _js_code_only(code, strip_strings=True):
             prev = ch
         i += 1
     return "".join(out)
+
+
+def _exec_script_code(html):
+    """R21-6：所有可执行 script 按文档顺序拼接（跳 type=application/json 与 src=）。
+    浏览器按文档顺序执行、后定义覆盖前定义——只读第一段会漏掉后续 script 里的覆盖
+    （变异N：第二段 split("") negRe／O：第二段空壳覆盖）。拼接文本是唯一被检文本。"""
+    pat = r'''<script(?![^>]*\btype\s*=\s*["']application/json["'])(?![^>]*\bsrc\s*=)[^>]*>(.*?)</script>'''
+    scripts = re.findall(pat, html, re.S)
+    assert len(scripts) >= 1, "页面至少须有一段可执行 script"
+    joined = "\n".join(scripts)
+    assert "function validate(d){" in joined, "拼接文本须含 validate 定义（取脚本没取全）"
+    return joined
 
 def test_export_map_single_source():
     """R-9③：三列对应（镜头方案←镜头运动／节奏←速度＋时长／机位建议←镜头起止）唯一来源
@@ -595,8 +623,12 @@ def test_negre_definition_real():
     先对剥串文本钉记号（空壳死串骗不过），再从「剥注释保留串」文本取函数体钉契约
     （R20-1：行注释里的合法副本骗不过）：整段匹配
     return new RegExp(pat.split(占位{{NEG}}).join(RULES.neg_chars));／反引号0／
-    除分隔串引号外无引号／无注释。变异 C/D/F/G/H/I/J＋人格两载体（嵌套模板/加号后正则）→红。"""
-    js = _js_code_only(re.search(r"<script>(.*?)</script>", HTML, re.S).group(1))
+    除分隔串引号外无引号／无注释（fullmatch 之后的冗余断言）。R21-1：js 与 raw_src 都断言
+    negRe 定义只此一处＋禁 negRe= 赋值覆盖。变异 C/D/F/G/H/I/J/K/L/M＋人格两载体→红。"""
+    js = _js_code_only(_exec_script_code(HTML))
+    # R21-1：negRe 只许定义一处（变异K：双声明后浏览器用后者、契约取前者＝假绿）＋禁赋值覆盖（变异L）
+    assert js.count("function negRe(pat){") == 1, "negRe 只许定义一处（变异K：双声明后覆盖）"
+    assert "negRe =" not in js and "negRe=" not in js, "negRe 只许函数声明，不许被赋值覆盖（变异L）"
     m = re.search(r"function negRe\(pat\)\{(.*?)\n?\}", js, re.S)
     assert m, "缺 negRe 定义（变异 C：删整行）"
     body = m.group(1)
@@ -605,7 +637,8 @@ def test_negre_definition_real():
     # R19-2／R20-1：从「只剥注释、保留字符串」文本取契约函数体——行注释里的合法副本被剥掉
     #    不再骗过 raw_m（变异J）；保留字符串故真函数 split("{{NEG}}") 引号仍在，fullmatch 可判。
     #    } 后空格+换行/EOF 收，避 {{NEG}} 里 } 提前闭合。
-    raw_src = _js_code_only(re.search(r"<script>(.*?)</script>", HTML, re.S).group(1), strip_strings=False)
+    raw_src = _js_code_only(_exec_script_code(HTML), strip_strings=False)
+    assert raw_src.count("function negRe(pat){") == 1, "negRe 原文只许定义一处（变异K）"
     raw_m = re.search(r"function negRe\(pat\)\{(.*?)\}[ \t]*(?:\n|$)", raw_src, re.S)
     assert raw_m, "缺 negRe 原文函数体"
     rbody = raw_m.group(1)
@@ -620,7 +653,7 @@ def test_validate_nv_dispatch_order():
     """R16-1 针2／R17-3：validate 的 nv 循环依序 negRe(forbid_pattern)→else if(forbid)→negRe(combo)。
     被检文本先剥注释再剥字符串字面量——三串写进死串骗不过（真 validate 里那三串不在字符串内，
     位置关系不变）。变异 B（else if 改 if）／E（三串死串＋new RegExp(p)）→ 本针红。"""
-    js = _js_code_only(re.search(r"<script>(.*?)</script>", HTML, re.S).group(1))
+    js = _js_code_only(_exec_script_code(HTML))
     vbody = re.search(r"function validate\(d\)\{(.*?)\n\}", js, re.S).group(1)
     a = vbody.find("negRe(rule.forbid_pattern)")
     b = vbody.find("else if (rule.forbid)")
@@ -633,14 +666,14 @@ def test_no_raw_regexp_on_patterns():
     """R16-1 针3：全文不许 new RegExp(rule.forbid_pattern)/new RegExp(rule.combo_pattern)——
     必须经 negRe 解析 {{NEG}}，直接 new RegExp 会让占位退化成 ASCII 类、守卫全失效。
     变异 A（negRe 换回 new RegExp）→ 本针红。对剥注释后文本。"""
-    js = _js_code_only(re.search(r"<script>(.*?)</script>", HTML, re.S).group(1))
+    js = _js_code_only(_exec_script_code(HTML))
     assert "new RegExp(rule.forbid_pattern)" not in js, "forbid_pattern 须经 negRe，不许直接 new RegExp"
     assert "new RegExp(rule.combo_pattern)" not in js, "combo_pattern 须经 negRe，不许直接 new RegExp"
 
 def test_js_code_only_keeps_real_code():
-    """R18-4／R19-3：扫描器不吃真代码——对真 HTML 剥完仍含关键结构（含脚本末尾锚），
-    防整段吞代码致针反向误红/恒真。删任一分支（反引号/正则）→合成靶红，守卫仍须绿。"""
-    js = _js_code_only(re.search(r"<script>(.*?)</script>", HTML, re.S).group(1))
+    """R18-4／R19-3：扫描器不吃真代码——对真 HTML 剥完仍含关键结构（全文含 function(el){／
+    updateGate();，是全文子串非真锚），防整段吞代码致针反向误红/恒真。删任一分支（反引号/正则）→合成靶红，守卫仍须绿。"""
+    js = _js_code_only(_exec_script_code(HTML))
     needles = (
         "function negRe(pat){", "function validate(d){", "RULES.neg_chars",
         "else if (rule.forbid)", "negRe(rule.forbid_pattern)", "negRe(rule.combo_pattern)",
@@ -676,6 +709,7 @@ def test_js_code_only_synthetic_targets():
         ("avoid / 2 / 3", ["avoid", "/ 2 / 3"]),
         ('return "a" / 2 / 3', ["return", "/ 2 / 3"]),
         ("function f(){ return 1; }", ["function f(){", "return 1;"]),
+        ("var x = (a+b) / 2 / 3;", ["var x = (a+b)", "/ 2 / 3;"]),   # R21-3.1：分组括号后是除法，不许误剥
     ]
     for src, needles in kept:
         out = _js_code_only(src)
@@ -694,11 +728,23 @@ def test_js_code_only_synthetic_targets():
         out_t = _js_code_only(src)
         _eq_len_newlines(src, out_t)
         assert "http://x" not in out_t and "a/*b*/c" not in out_t
+    # R21-3.4：六个起点 - * % ~ ^ > < 逐项证 /dead/ 被剥（删任一起点→该靶红）＋等长不变量
+    for op in "-*%~^><":
+        src = "var x = 1 " + op + " /dead/;"
+        out = _js_code_only(src)
+        _eq_len_newlines(src, out)
+        assert "dead" not in out, (op, src, out)
+    # R21-3.2：正则起点含 反斜杠+换行＝跨行未闭合，保守不剥，原样保留
+    cross = "var x = /a" + chr(92) + chr(10) + "b/;"
+    out = _js_code_only(cross)
+    _eq_len_newlines(cross, out)
+    assert out == cross, (cross, out)
 
 
 def test_negre_dead_carriers_rejected(monkeypatch):
-    """R19-2／R20-2：人格两载体（嵌套模板／加号后正则）＋体外死串对照＋变异J
-    （行注释放合法 negRe 副本＋真函数 pat.split("")），注入后针1 必红。"""
+    """R19-2／R20-2／R21-2／R21-6：人格两载体（嵌套模板／加号后正则）＋体外死串对照＋变异J
+    （行注释合法副本＋真 split("")）＋K 双声明／L 赋值覆盖／M 死语句＋N/O 第二段 script
+    覆盖（split("")／空壳），注入后针1 必红。"""
     import sys
     import pytest
     mod = sys.modules[__name__]
@@ -711,11 +757,23 @@ def test_negre_dead_carriers_rejected(monkeypatch):
         "function negRe(pat){ var _k = 1 + /" + dead + "/.source.length; return new RegExp(pat); }",
         "function negRe(pat){ return new RegExp(pat); } var _doc = '" + dead + "';",
         "// " + real + "\n" + split_empty,   # R20-2 变异J：行注释合法副本＋真函数 split("")
+        real + "\n" + "function negRe(pat){ return new RegExp(pat); }",   # R21-2 K：双声明后覆盖
+        real + "\n" + "negRe = function(pat){ return new RegExp(pat); };",   # R21-2 L：赋值覆盖
+        'function negRe(pat){ var x = 1; return new RegExp(pat.split("{{NEG}}").join(RULES.neg_chars)); }',   # R21-2 M：死语句（R19-2 fullmatch 抓）
     ]
     base_html = HTML   # R20-2：每个载体都对原始 HTML 替换——monkeypatch 逐轮改 mod.HTML，
     assert real in base_html   #    若直接读 HTML 会累积上一轮替换、real 已不在，后续载体（含J）落空
     for carrier in carriers:
         mutated = base_html.replace(real, carrier)
+        monkeypatch.setattr(mod, "HTML", mutated)
+        with pytest.raises(AssertionError):
+            mod.test_negre_definition_real()
+    # R21-6 变异N/O：</body> 前追加第二段可执行 script（浏览器后定义覆盖前定义，只读第一段会漏）
+    for second in (
+        '<script>\nfunction negRe(pat){ return new RegExp(pat.split("").join(RULES.neg_chars)); }\n</script>\n</body>',   # N
+        '<script>\nfunction negRe(pat){ return new RegExp(pat); }\n</script>\n</body>',   # O：空壳覆盖
+    ):
+        mutated = base_html.replace("</body>", second)
         monkeypatch.setattr(mod, "HTML", mutated)
         with pytest.raises(AssertionError):
             mod.test_negre_definition_real()
