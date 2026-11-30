@@ -185,6 +185,9 @@ MUTATION_CASES = (
     ("X42", "var [validate]=[function(d){return[];}];", ("test_hot_identifiers_unique",)),
     # R28-补二：接收者收口——this[validate]= 经典脚本里重绑全局（this===window），_RECEIVERS 不排除仍红
     ("X43", "this[validate] = [function(d){return[];}];", ("test_hot_identifiers_unique",)),
+    # R30-2：夹包裹载体——两串字面量夹住真代码，全文 re.sub 会整段删（假绿）；按序扫描保留 script 体必红
+    ("W1", 'var _x="<textarea>";negRe=function(pat){return new RegExp(pat);};var _y="</textarea>";', ("test_hot_identifiers_unique",)),
+    ("W2", 'var _x="<title>";negRe=function(pat){return new RegExp(pat);};var _y="</title>";', ("test_hot_identifiers_unique",)),
 )
 FALSE_POSITIVE_GOODS = (
     "var x = this.value;",
@@ -773,16 +776,33 @@ GLOBAL_BANNED = (
 )
 
 
-_RAWTEXT_TAGS = ("title", "textarea")
+_OPEN = re.compile(r"(?is)<(script|title|textarea)\b")
 
 
 def _strip_rawtext(html):
     """title/textarea 内容是 raw text（HTML 规范）；CPython 3.11.14+／3.12.12+
-    （gh-118350）已按此解析，旧版仍把里面的 <script> 当节点。先剥内容整段，
-    让两版解析器看到的输入完全一样——判定不跟补丁号走。"""
-    for tag in _RAWTEXT_TAGS:
-        html = re.sub(r"(?is)<%s\b[^>]*>.*?</%s\s*>" % (tag, tag), "", html)
-    return html
+    （gh-118350）已按此解析，旧版仍把里面的 <script> 当节点。R30 改按文档顺序扫描
+    （取代 R29 全文 re.sub）：script 体原样保留（JS 串里的 <textarea> 不被当容器），
+    title/textarea 整段删（到闭合或文本尾＝未闭合按规范到 EOF）。闭合容器剥净后两版
+    一致；未闭合按规范删到结尾，故同样一致——判定不跟补丁号走。"""
+    out = []
+    i, n = 0, len(html)
+    while i < n:
+        m = _OPEN.search(html, i)
+        if not m:
+            out.append(html[i:])
+            break
+        s, tag = m.start(), m.group(1).lower()
+        out.append(html[i:s])
+        if tag == "script":
+            j = re.compile(r"(?is)</script\s*>").search(html, s)
+            e = j.end() if j else n
+            out.append(html[s:e])
+        else:
+            j = re.compile(r"(?is)</%s\b[^>]*>" % tag).search(html, s)
+            e = j.end() if j else n
+        i = e
+    return "".join(out)
 
 
 def _exec_script_code(html):
@@ -1253,6 +1273,53 @@ def test_strip_rawtext_passthrough():
     assert _strip_rawtext(s2) == s2
 
 
+def test_strip_rawtext_boundaries():
+    """R30-4 直测④：边界——未闭合删到结尾／多同类容器全删／</title >带空格／
+    属性含>／script 体内 <textarea> 原样保留／<title><script>…</script></title> 整段删。"""
+    # 未闭合：按规范 raw text 到文本尾（两版解析器同样一致）
+    assert _strip_rawtext("a<title>t") == "a"
+    assert _strip_rawtext("a<textarea>t") == "a"
+    # 多同类容器：全部剥（re.sub count=0 无断言并入此条）
+    assert _strip_rawtext("<title>a</title><title>b</title>") == ""
+    assert _strip_rawtext("x<textarea>1</textarea>y<textarea>2</textarea>z") == "xyz"
+    # 闭合标签带空格
+    assert _strip_rawtext("a<title>t</title >b") == "ab"
+    # 属性值含 >（删到闭合标签，不被属性里的 > 提前截断）
+    assert _strip_rawtext('<textarea title="a>b">x</textarea>') == ""
+    # script 体内串字面量 <textarea>…</textarea> 原样保留（按序扫描不被当容器）
+    s = '<script>var a="<textarea>";var b="</textarea>";</script>'
+    assert _strip_rawtext(s) == s
+    # title 内嵌 script 整段删
+    assert _strip_rawtext("<title><script>x</script></title>") == ""
+
+
+def test_strip_rawtext_called_once(monkeypatch):
+    """R30-3 接线 spy：_exec_script_code 必须真调用 _strip_rawtext 恰一次。
+    删调用点（dom.feed 直接喂原文）任何 python 都红——堵『接线在 CI 不可检』。"""
+    import sys
+    mod = sys.modules[__name__]
+    calls = []
+    real = mod._strip_rawtext
+
+    def spy(html):
+        calls.append(html)
+        return real(html)
+
+    monkeypatch.setattr(mod, "_strip_rawtext", spy)
+    mod._exec_script_code(mod.HTML)
+    assert len(calls) == 1, len(calls)
+
+
+# R30-5：rawtext 直测白名单（删任一函数→元守卫红；条数钉死 5）
+_RAWTEXT_TESTS = (
+    "test_strip_rawtext_removes_container_content",
+    "test_strip_rawtext_handles_attrs",
+    "test_strip_rawtext_passthrough",
+    "test_strip_rawtext_boundaries",
+    "test_strip_rawtext_called_once",
+)
+
+
 def test_r24_mutations_rejected(monkeypatch):
     """R24-6 变异表（逐条用例名）：A/A2/F/G/H→test_hot_identifiers_unique；I→
     test_no_dead_code_blocks；B/C/D/E→_exec_script_code 段数≠2；T7/T8→
@@ -1406,11 +1473,17 @@ def test_scanner_targets_meta_guard():
     assert len(EATEN) == 9, len(EATEN)
     assert len(KEPT) == 13, len(KEPT)
     assert OPS == "-*%~^><", OPS
-    assert len(MUTATION_CASES) == 54, len(MUTATION_CASES)
+    assert len(MUTATION_CASES) == 56, len(MUTATION_CASES)
     assert len(FALSE_POSITIVE_GOODS) == 24, len(FALSE_POSITIVE_GOODS)
     # R28-补四：身份断言——用例名无重复／必绿无重复（堵同名载体或重复样本凑数）
     assert len({c[0] for c in MUTATION_CASES}) == len(MUTATION_CASES)
     assert len(set(FALSE_POSITIVE_GOODS)) == len(FALSE_POSITIVE_GOODS)
+    # R30-5：rawtext 直测白名单——条数钉死 5＋每条函数真存在（删任一→红）
+    import sys
+    mod = sys.modules[__name__]
+    assert len(_RAWTEXT_TESTS) == 5, len(_RAWTEXT_TESTS)
+    for nm in _RAWTEXT_TESTS:
+        assert callable(getattr(mod, nm, None)), nm
 
 
 def test_destructure_scanner_positive_control():
