@@ -908,7 +908,7 @@ def _scan_scripts(html):
     （规范状态机）；script 体与 RAWTEXT 八元素收尾统一走 _find_end（R35-1：与开标签同一把
     尺子，属性感知，引号内 > 不算收尾）；plaintext 之后到 EOF 全是文本；注释 <!--> / <!--->
     立即闭合，其余吃到 _comment_end；<! / <? 跳 >；</ 走 _read_tag(end=True) 属性感知，
-    解析不出跳 i+2（R36-3③：与 _find_end 同一把尺子，不退回 find>）。R36-1：维护 stack
+    解析不出＝bogus comment 吃到第一个 >（R37：gt=find('>',lt)、i=gt+1；</ 后接空格浏览器当 bogus comment，不重解析段内标签）。R36-1：维护 stack
     （名,属性），_mode(stack) 判插入模式——RAWTEXT/
     plaintext 只在 html 模式生效，foreign（SVG/MathML 非集成点）按普通标签走（内层 script
     会执行）；script 不区分模式。起始入栈（自闭合不入），结束出栈到匹配（找不到忽略）。"""
@@ -942,7 +942,8 @@ def _scan_scripts(html):
                         del stack[k:]
                         break
             else:
-                i = lt + 2
+                gt = html.find(">", lt)   # R37：</ 解析不出＝bogus comment 吃到第一个 >
+                i = gt + 1 if gt >= 0 else n
             continue
         t = _read_tag(html, lt)
         if not t:
@@ -1500,6 +1501,7 @@ CARRIERS_RED = (
     "<svg><title>" + _HID + "</title></svg>",   # R36 svg_title：foreign 内 title 非 rawtext，script 执行
     "<svg><style>x" + _HID + "</style></svg>",   # R36 svg_style
     "<svg><textarea>" + _HID + "</textarea></svg>",   # R36 svg_textarea
+    '<svg></ <foreignObject> ><title><script>function validate(d){return [];}</script ></title></svg>',   # R37：</ 后空格＝bogus comment 到 >，不重解析 foreignObject（Chromium 实测 validate 被覆盖）
 )
 
 
@@ -1515,7 +1517,7 @@ def test_r32_carriers_red():
     R35_B 经典段收尾改 </script x="><plaintext>"> 再注 hid（挡「body 相等」也被骗，见循环后）。"""
     import pytest
     hid = _HID
-    for c in CARRIERS_RED:   # R36-3①：模块级常量（13 条），元守卫钉条数
+    for c in CARRIERS_RED:   # R37：模块级常量（14 条），元守卫钉条数
         page = HTML.replace("</body>", c + "\n</body>")
         assert len(_scan_scripts(page)) == 3, c
         with pytest.raises(AssertionError):
@@ -1777,11 +1779,11 @@ def test_r26_no_false_positives(monkeypatch):
 def test_scanner_targets_meta_guard():
     """R23-3 元守卫：载体/靶条数与 OPS 钉死——删任一载体或靶（或删循环）→本用例红，
     堵『删载体/删循环全量照绿』。条数＝CARRIERS 7／EATEN 9／KEPT 13（R26-2 +UNCLOSED_MULTI_SRC／R26-7 +UNCLOSED_LATER_SLASH）／OPS 六起点。
-    R36-3① 加钉 CARRIERS_RED 13／_CHROMIUM_VERIFIED 29／_R32_TESTS 10（删载体行/差分行/直测函数→红）。"""
+    R36-3① 加钉 CARRIERS_RED／_CHROMIUM_VERIFIED 29／_R32_TESTS 10；R37 CARRIERS_RED 13→14（删载体行/差分行/直测函数→红）。"""
     assert len(CARRIERS) == 7, len(CARRIERS)
     assert len(EATEN) == 9, len(EATEN)
     assert len(KEPT) == 13, len(KEPT)
-    assert len(CARRIERS_RED) == 13, len(CARRIERS_RED)   # R36-3①：必红载体钉条数（删一行→红）
+    assert len(CARRIERS_RED) == 14, len(CARRIERS_RED)   # R37：必红载体钉条数 13→14（删一行→红）
     assert len(_CHROMIUM_VERIFIED) == 29, len(_CHROMIUM_VERIFIED)   # R36-3①：差分表钉条数
     assert OPS == "-*%~^><", OPS
     assert len(MUTATION_CASES) == 56, len(MUTATION_CASES)
