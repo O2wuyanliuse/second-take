@@ -330,86 +330,135 @@ def test_no_local_wordlist_dependency():
     assert needle not in src, "test_filler_form 不该依赖本机才有的词表文件"
 
 
+def _scan_string(code, i):
+    """R19-1c：单/双引号串扫描，遇未转义换行即止（未闭合按行尾剥，防跨行吞代码）。
+    返回串结束后的下标（闭合含引号，未闭合停在换行处）。"""
+    q = code[i]
+    j, n = i + 1, len(code)
+    while j < n:
+        c = code[j]
+        if c == "\\":
+            j += 2; continue
+        if c == "\n":
+            return j
+        if c == q:
+            return j + 1
+        j += 1
+    return n
+
+
+def _scan_template(code, i):
+    """R19-1a：反引号模板串按 ${} 深度解析，嵌套模板递归——里层内容一并剥，
+    不留作代码（堵嵌套模板死串假绿）。返回闭合反引号之后的下标。"""
+    j, n = i + 1, len(code)
+    while j < n:
+        c = code[j]
+        if c == "\\":
+            j += 2; continue
+        if c == "`":
+            return j + 1
+        if c == "$" and j + 1 < n and code[j + 1] == "{":
+            j = _scan_template_expr(code, j + 2); continue
+        j += 1
+    return n
+
+
+def _scan_template_expr(code, j):
+    """R19-1a：模板 ${...} 表达式态，按 } 深度回模板态；内嵌串/嵌套模板递归扫描。
+    j 指向 ${ 之后，返回匹配 } 之后的下标。"""
+    depth, n = 1, len(code)
+    while j < n and depth > 0:
+        c = code[j]
+        if c == "\\":
+            j += 2; continue
+        if c == "{":
+            depth += 1
+        elif c == "}":
+            depth -= 1
+        elif c == "`":
+            j = _scan_template(code, j); continue
+        elif c in ('"', "'"):
+            j = _scan_string(code, j); continue
+        j += 1
+    return j
+
+
+def _scan_regex(code, i):
+    """正则字面量扫描：[...] 字符类内 / 不终止、转义跳过、跨行未闭合返 None。
+    闭合后吞 flags。返回结束下标或 None（认不准保守不剥）。"""
+    j, n, in_class = i + 1, len(code), False
+    while j < n:
+        c = code[j]
+        if c == "\\":
+            j += 2; continue
+        if c == "\n":
+            return None
+        if c == "[":
+            in_class = True
+        elif c == "]":
+            in_class = False
+        elif c == "/" and not in_class:
+            j += 1
+            while j < n and code[j].isalpha():
+                j += 1
+            return j
+        j += 1
+    return None
+
+
+def _regex_start(prev, out, regex_prev):
+    """R19-1b：/ 是否正则起点——prev 属起点集（补 + - * % ~ ^ > < ) ）或行首，
+    或前词是关键字（带词边界，防 avoid→void／lowercase→case 误认）。值态哨兵不算。"""
+    if prev == "" or prev in regex_prev:
+        return True
+    if prev.isalpha():
+        tail = "".join(out).rstrip()
+        return re.search(r"\b(?:return|typeof|case|delete|void|instanceof|yield|await)\s*$", tail) is not None
+    return False
+
+
 def _js_code_only(code, strip_strings=True):
-    """R18-1：字符扫描器，取代旧剥注释/剥串两函数（删，无第二份）。状态机认双/单引号串、
-    反引号模板串（整段剥离，插值代码一并丢）、// 与 /* */ 注释、正则字面量（启发式：/ 前一
-    非空白字符属 ( , = : [ ! & | ? { } ; 或 return/typeof 等关键字才算正则，否则当除号，
-    认不准保守不剥）。被剥字符替等长空格、换行保留（闭合}仍在列0）。strip_strings=False
-    只剥注释、保留串/模板/正则（供 R18-6 钉原表达式与 chain 钉 d["生成上限"]）。三边界见§9。"""
+    """R18-1/R19-1：字符扫描器（拆 helper，各≤80 行）。认双/单引号串、反引号模板串
+    （${} 深度递归）、// 与 /* */ 注释、正则字面量（启发式起点集＋词边界关键字）。
+    被剥字符替等长空格、换行保留（长度守恒，闭合}仍在列0）。串/正则后 prev 置值态哨兵
+    （不可当正则起点）；串遇换行即止。strip_strings=False 保留串/模板/正则但仍先扫描
+    跳过（防串内 // 与 /* 被当注释）、只剥注释。三边界见§9。"""
     out = []
     i, n = 0, len(code)
     prev = ""
-    regex_prev = set("(,=:[!&|?{};")
-    kw = ("return", "typeof", "case", "delete", "void", "instanceof", "yield", "await")
+    regex_prev = set("(,=:[!&|?{};+-*%~^><)")
+    sent = "\x01"
     def blank(seg):
         return "".join(c if c == "\n" else " " for c in seg)
     while i < n:
         ch = code[i]
         two = code[i:i + 2]
+        if ch in ('"', "'"):
+            end = _scan_string(code, i)
+            out.append(blank(code[i:end]) if strip_strings else code[i:end])
+            i, prev = end, sent; continue
+        if ch == "`":
+            end = _scan_template(code, i)
+            out.append(blank(code[i:end]) if strip_strings else code[i:end])
+            i, prev = end, sent; continue
         if two == "//":
             j = code.find("\n", i)
-            i = n if j < 0 else j
-            continue
+            end = n if j < 0 else j
+            out.append(blank(code[i:end])); i = end; continue
         if two == "/*":
             j = code.find("*/", i + 2)
             end = n if j < 0 else j + 2
-            out.append(blank(code[i:end]))
-            i = end
-            continue
-        if strip_strings and ch in (chr(34), chr(39)):
-            q, j = ch, i + 1
-            while j < n:
-                if code[j] == chr(92):
-                    j += 2; continue
-                if code[j] == q:
-                    j += 1; break
-                j += 1
-            out.append(blank(code[i:j]))
-            i, prev = j, "L"
-            continue
-        if strip_strings and ch == chr(96):
-            j = i + 1
-            while j < n:
-                if code[j] == chr(92):
-                    j += 2; continue
-                if code[j] == chr(96):
-                    j += 1; break
-                j += 1
-            out.append(blank(code[i:j]))
-            i, prev = j, "L"
-            continue
-        if strip_strings and ch == "/":
-            is_regex = prev == "" or prev in regex_prev
-            if not is_regex and prev.isalpha():
-                tail = "".join(out).rstrip()
-                is_regex = any(tail.endswith(k) for k in kw)
-            if is_regex:
-                j, in_class, closed = i + 1, False, False
-                while j < n:
-                    c = code[j]
-                    if c == chr(92):
-                        j += 2; continue
-                    if c == "\n":
-                        break
-                    if c == "[":
-                        in_class = True
-                    elif c == "]":
-                        in_class = False
-                    elif c == "/" and not in_class:
-                        closed = True; j += 1; break
-                    j += 1
-                if closed:
-                    while j < n and code[j].isalpha():
-                        j += 1
-                    out.append(blank(code[i:j]))
-                    i, prev = j, "L"
-                    continue
+            out.append(blank(code[i:end])); i = end; continue
+        if ch == "/" and _regex_start(prev, out, regex_prev):
+            end = _scan_regex(code, i)
+            if end is not None:
+                out.append(blank(code[i:end]) if strip_strings else code[i:end])
+                i, prev = end, sent; continue
         out.append(ch)
         if not ch.isspace():
             prev = ch
         i += 1
     return "".join(out)
-
 
 def test_export_map_single_source():
     """R-9③：三列对应（镜头方案←镜头运动／节奏←速度＋时长／机位建议←镜头起止）唯一来源
@@ -542,23 +591,26 @@ def test_filler_chain_structural_closure():
 
 
 def test_negre_definition_real():
-    """R16-1 针1／R17-1/2：negRe 函数体真含 RULES.neg_chars 与 split/join（不许空壳）。
-    被检文本经 _js_code_only 剥注释/串/模板/正则（R18-1，取代旧剥串函数）——空壳里塞
-    死串「RULES.neg_chars split join」（引号/反引号/正则载体皆然）骗不过；R18-6 再钉原
-    表达式分隔串契约。取函数体不按行 grep（单行才成立是绳套，合法折行会误红）。
-    变异 C（删整行）／D（空壳＋引号死串）／F（反引号）／G（正则）／H（split 丢占位）／I（改名）→ 本针红。"""
+    """R16-1 针1／R17／R18／R19-2：negRe 是契约函数，body 只许一条 return 表达式。
+    先对剥串文本钉记号（空壳死串骗不过），再从原文取函数体钉契约：整段匹配
+    return new RegExp(pat.split(占位{{NEG}}).join(RULES.neg_chars));／反引号0／
+    除分隔串引号外无引号／无注释。变异 C/D/F/G/H/I＋人格两载体（嵌套模板/加号后正则）→红。"""
     js = _js_code_only(re.search(r"<script>(.*?)</script>", HTML, re.S).group(1))
     m = re.search(r"function negRe\(pat\)\{(.*?)\n?\}", js, re.S)
     assert m, "缺 negRe 定义（变异 C：删整行）"
     body = m.group(1)
     assert "RULES.neg_chars" in body, "negRe 须从岛常量 neg_chars 取字集（变异 D：空壳死串）"
     assert "split" in body and "join" in body, "negRe 须 split/join 解析 {{NEG}} 占位"
-    # R18-6：分隔串是契约（唯一占位 {{NEG}}）非实现细节——对只剥注释不剥字符串文本钉原表达式本身。
-    # 变异 H：pat.split("") 丢占位→红；I：RULES.neg_chars 改名→红（防记号在来源错）。
-    raw = _js_code_only(re.search(r"<script>(.*?)</script>", HTML, re.S).group(1), strip_strings=False)
-    pat_re = r"""pat\.split\(\s*(["'])\{\{NEG\}\}\1\s*\)\.join\(\s*RULES\.neg_chars\s*\)"""
-    assert re.search(pat_re, raw), "negRe 须 pat.split(占位{{NEG}}).join(RULES.neg_chars)——分隔串是契约（变异 H/I）"
-
+    # R19-2：从原文取契约函数体（单行/折行，} 后空格+换行/EOF 收，避 {{NEG}} 里 } 提前闭合）
+    raw_m = re.search(r"function negRe\(pat\)\{(.*?)\}[ \t]*(?:\n|$)", HTML, re.S)
+    assert raw_m, "缺 negRe 原文函数体"
+    rbody = raw_m.group(1)
+    body_re = r"""return\s+new\s+RegExp\(\s*pat\.split\(\s*(["'])\{\{NEG\}\}\1\s*\)\.join\(\s*RULES\.neg_chars\s*\)\s*\)\s*;"""
+    assert re.fullmatch(body_re, rbody.strip()), "negRe body 只许一条 return new RegExp(pat.split(占位).join(RULES.neg_chars)); 表达式（人格两载体/加语句必红）"
+    assert rbody.count("`") == 0, "negRe body 不许反引号（嵌套模板载体）"
+    no_sep = re.sub(r"""(["'])\{\{NEG\}\}\1""", "", rbody)
+    assert not any(q in no_sep for q in ('"', "'", "`")), "除分隔串引号外不许任何引号（死串载体）"
+    assert "//" not in rbody and "/*" not in rbody, "negRe body 不许注释"
 
 def test_validate_nv_dispatch_order():
     """R16-1 针2／R17-3：validate 的 nv 循环依序 negRe(forbid_pattern)→else if(forbid)→negRe(combo)。
@@ -582,8 +634,80 @@ def test_no_raw_regexp_on_patterns():
     assert "new RegExp(rule.combo_pattern)" not in js, "combo_pattern 须经 negRe，不许直接 new RegExp"
 
 def test_js_code_only_keeps_real_code():
-    """R18-4：扫描器不吃真代码——对真 HTML 剥完仍含关键结构，防整段吞代码致针反向误红/恒真。"""
+    """R18-4／R19-3：扫描器不吃真代码——对真 HTML 剥完仍含关键结构（含脚本末尾锚），
+    防整段吞代码致针反向误红/恒真。删任一分支（反引号/正则）→合成靶红，守卫仍须绿。"""
     js = _js_code_only(re.search(r"<script>(.*?)</script>", HTML, re.S).group(1))
-    for needle in ("function negRe(pat){", "function validate(d){", "RULES.neg_chars", "else if (rule.forbid)"):
+    needles = (
+        "function negRe(pat){", "function validate(d){", "RULES.neg_chars",
+        "else if (rule.forbid)", "negRe(rule.forbid_pattern)", "negRe(rule.combo_pattern)",
+        "RULES.export.map", "cap > 0 && dur > cap", "function(el){", "updateGate();",
+    )
+    for needle in needles:
         assert needle in js, needle
 
+
+def _eq_len_newlines(src, out):
+    """R19-4 等长不变量：输出输入同长、换行位置一致。"""
+    assert len(out) == len(src), (len(src), len(out))
+    assert [k for k, c in enumerate(src) if c == "\n"] == [k for k, c in enumerate(out) if c == "\n"]
+
+
+def test_js_code_only_synthetic_targets():
+    """R19-4：合成靶直接喂扫描器（不靠全量绿）。必被吃／必保留／等长不变量／两态。"""
+    BT = "`"
+    eaten = [
+        "var x = " + BT + "RULES.neg_chars split join" + BT + ";",
+        "var x = " + BT + "a${ " + BT + "dead" + BT + " }b" + BT + ";",
+        "var x = /dead/;",
+        "var x = 1 + /dead/;",
+        "if (a) /dead/.test(b);",
+        "var x = 1; // dead",
+        "var x = 1; /* dead */",
+    ]
+    for src in eaten:
+        out = _js_code_only(src)
+        _eq_len_newlines(src, out)
+        assert "dead" not in out and "RULES.neg_chars" not in out, (src, out)
+    kept = [
+        ("avoid / 2 / 3", ["avoid", "/ 2 / 3"]),
+        ('return "a" / 2 / 3', ["return", "/ 2 / 3"]),
+        ("function f(){ return 1; }", ["function f(){", "return 1;"]),
+    ]
+    for src, needles in kept:
+        out = _js_code_only(src)
+        _eq_len_newlines(src, out)
+        for nd in needles:
+            assert nd in out, (src, nd, out)
+    false_cases = [
+        ('var s = "http://x"; var y = 1;', ["http://x", "var y = 1;"]),
+        ('var s = "a/*b*/c"; var y = 1;', ["a/*b*/c", "var y = 1;"]),
+    ]
+    for src, needles in false_cases:
+        out = _js_code_only(src, strip_strings=False)
+        _eq_len_newlines(src, out)
+        for nd in needles:
+            assert nd in out, (src, nd, out)
+        out_t = _js_code_only(src)
+        _eq_len_newlines(src, out_t)
+        assert "http://x" not in out_t and "a/*b*/c" not in out_t
+
+
+def test_negre_dead_carriers_rejected(monkeypatch):
+    """R19-2：人格两载体（嵌套模板／加号后正则）＋体外死串对照，注入后针1 必红。"""
+    import sys
+    import pytest
+    mod = sys.modules[__name__]
+    BT = "`"
+    real = 'function negRe(pat){ return new RegExp(pat.split("{{NEG}}").join(RULES.neg_chars)); }'
+    dead = 'pat.split("{{NEG}}").join(RULES.neg_chars)'
+    carriers = [
+        "function negRe(pat){ var _k = " + BT + "a${ " + BT + dead + BT + " }b" + BT + "; return new RegExp(pat); }",
+        "function negRe(pat){ var _k = 1 + /" + dead + "/.source.length; return new RegExp(pat); }",
+        "function negRe(pat){ return new RegExp(pat); } var _doc = '" + dead + "';",
+    ]
+    assert real in HTML
+    for carrier in carriers:
+        mutated = HTML.replace(real, carrier)
+        monkeypatch.setattr(mod, "HTML", mutated)
+        with pytest.raises(AssertionError):
+            mod.test_negre_definition_real()
