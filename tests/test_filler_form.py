@@ -330,19 +330,85 @@ def test_no_local_wordlist_dependency():
     assert needle not in src, "test_filler_form 不该依赖本机才有的词表文件"
 
 
-def _strip_js_comments(code):
-    """R13-5：剥 JS 注释——/* */ 块注释与 // 行注释。把真引用移进注释必红。"""
-    code = re.sub(r"/\*.*?\*/", "", code, flags=re.S)
-    code = re.sub(r"//[^\n]*", "", code)
-    return code
-
-
-def _strip_js_strings(code):
-    """R13-5：剥 JS 双/单引号字符串字面量（置空）。var _unused="RULES.export.map"
-    这种字符串死变量剥完后不剩真引用，必红——不是只搜子串。"""
-    code = re.sub(r'"(?:[^"\\]|\\.)*"', '""', code)
-    code = re.sub(r"'(?:[^'\\]|\\.)*'", "''", code)
-    return code
+def _js_code_only(code, strip_strings=True):
+    """R18-1：字符扫描器，取代旧剥注释/剥串两函数（删，无第二份）。状态机认双/单引号串、
+    反引号模板串（整段剥离，插值代码一并丢）、// 与 /* */ 注释、正则字面量（启发式：/ 前一
+    非空白字符属 ( , = : [ ! & | ? { } ; 或 return/typeof 等关键字才算正则，否则当除号，
+    认不准保守不剥）。被剥字符替等长空格、换行保留（闭合}仍在列0）。strip_strings=False
+    只剥注释、保留串/模板/正则（供 R18-6 钉原表达式与 chain 钉 d["生成上限"]）。三边界见§9。"""
+    out = []
+    i, n = 0, len(code)
+    prev = ""
+    regex_prev = set("(,=:[!&|?{};")
+    kw = ("return", "typeof", "case", "delete", "void", "instanceof", "yield", "await")
+    def blank(seg):
+        return "".join(c if c == "\n" else " " for c in seg)
+    while i < n:
+        ch = code[i]
+        two = code[i:i + 2]
+        if two == "//":
+            j = code.find("\n", i)
+            i = n if j < 0 else j
+            continue
+        if two == "/*":
+            j = code.find("*/", i + 2)
+            end = n if j < 0 else j + 2
+            out.append(blank(code[i:end]))
+            i = end
+            continue
+        if strip_strings and ch in (chr(34), chr(39)):
+            q, j = ch, i + 1
+            while j < n:
+                if code[j] == chr(92):
+                    j += 2; continue
+                if code[j] == q:
+                    j += 1; break
+                j += 1
+            out.append(blank(code[i:j]))
+            i, prev = j, "L"
+            continue
+        if strip_strings and ch == chr(96):
+            j = i + 1
+            while j < n:
+                if code[j] == chr(92):
+                    j += 2; continue
+                if code[j] == chr(96):
+                    j += 1; break
+                j += 1
+            out.append(blank(code[i:j]))
+            i, prev = j, "L"
+            continue
+        if strip_strings and ch == "/":
+            is_regex = prev == "" or prev in regex_prev
+            if not is_regex and prev.isalpha():
+                tail = "".join(out).rstrip()
+                is_regex = any(tail.endswith(k) for k in kw)
+            if is_regex:
+                j, in_class, closed = i + 1, False, False
+                while j < n:
+                    c = code[j]
+                    if c == chr(92):
+                        j += 2; continue
+                    if c == "\n":
+                        break
+                    if c == "[":
+                        in_class = True
+                    elif c == "]":
+                        in_class = False
+                    elif c == "/" and not in_class:
+                        closed = True; j += 1; break
+                    j += 1
+                if closed:
+                    while j < n and code[j].isalpha():
+                        j += 1
+                    out.append(blank(code[i:j]))
+                    i, prev = j, "L"
+                    continue
+        out.append(ch)
+        if not ch.isspace():
+            prev = ch
+        i += 1
+    return "".join(out)
 
 
 def test_export_map_single_source():
@@ -364,7 +430,7 @@ def test_export_map_single_source():
     # R12-5b/R13-5：抓 exportRow 函数体，剥 // 与 /* */ 注释＋字符串字面量后真出现
     #    （移进块注释、或写成 var _unused="RULES.export.map" 字符串死变量都必红），不只搜子串
     er = re.search(r"function exportRow\(\)\{(.*?)\n\}", HTML, re.S).group(1)
-    er_nc = _strip_js_strings(_strip_js_comments(er))
+    er_nc = _js_code_only(er)
     assert "RULES.export.map" in er_nc, "exportRow 函数体须真引用岛 export.map（不是死数据/注释/字符串死变量）"
 
 
@@ -377,7 +443,7 @@ def test_export_map_dead_forms_rejected():
     ]
     for src in forms:
         body = re.search(r"function exportRow\(\)\{(.*?)\n\}", src, re.S).group(1)
-        cleaned = _strip_js_strings(_strip_js_comments(body))
+        cleaned = _js_code_only(body)
         assert "RULES.export.map" not in cleaned, cleaned
 
 
@@ -470,29 +536,35 @@ def test_filler_chain_structural_closure():
     # R12-5a/R13-5：钉 validate() 真用「生成上限」做时长上限校验——先剥 // 与 /* */ 注释
     #    （移进注释必红），再用容空格、容单双引号的正则（整删/改写法必红）
     vbody = re.search(r"function validate\(d\)\{(.*?)\n\}", HTML, re.S).group(1)
-    vbody = _strip_js_comments(vbody)
+    vbody = _js_code_only(vbody, strip_strings=False)
     assert re.search(r"d\[\s*[\"']生成上限[\"']\s*\]", vbody), "validate 须从 d 取生成上限"
     assert re.search(r"cap\s*>\s*0\s*&&\s*dur\s*>\s*cap", vbody), "validate 须判时长超生成上限"
 
 
 def test_negre_definition_real():
     """R16-1 针1／R17-1/2：negRe 函数体真含 RULES.neg_chars 与 split/join（不许空壳）。
-    被检文本先剥注释再剥字符串字面量（_strip_js_strings，R13-5 已有，别新写）——空壳里塞
-    死串「RULES.neg_chars split join」骗不过；取函数体不按行 grep（单行才成立是绳套，
-    合法折行会误红）。变异 C（删 negRe 整行）／D（空壳＋死串）→ 本针红。"""
-    js = _strip_js_strings(_strip_js_comments(re.search(r"<script>(.*?)</script>", HTML, re.S).group(1)))
+    被检文本经 _js_code_only 剥注释/串/模板/正则（R18-1，取代旧剥串函数）——空壳里塞
+    死串「RULES.neg_chars split join」（引号/反引号/正则载体皆然）骗不过；R18-6 再钉原
+    表达式分隔串契约。取函数体不按行 grep（单行才成立是绳套，合法折行会误红）。
+    变异 C（删整行）／D（空壳＋引号死串）／F（反引号）／G（正则）／H（split 丢占位）／I（改名）→ 本针红。"""
+    js = _js_code_only(re.search(r"<script>(.*?)</script>", HTML, re.S).group(1))
     m = re.search(r"function negRe\(pat\)\{(.*?)\n?\}", js, re.S)
     assert m, "缺 negRe 定义（变异 C：删整行）"
     body = m.group(1)
     assert "RULES.neg_chars" in body, "negRe 须从岛常量 neg_chars 取字集（变异 D：空壳死串）"
     assert "split" in body and "join" in body, "negRe 须 split/join 解析 {{NEG}} 占位"
+    # R18-6：分隔串是契约（唯一占位 {{NEG}}）非实现细节——对只剥注释不剥字符串文本钉原表达式本身。
+    # 变异 H：pat.split("") 丢占位→红；I：RULES.neg_chars 改名→红（防记号在来源错）。
+    raw = _js_code_only(re.search(r"<script>(.*?)</script>", HTML, re.S).group(1), strip_strings=False)
+    pat_re = r"""pat\.split\(\s*(["'])\{\{NEG\}\}\1\s*\)\.join\(\s*RULES\.neg_chars\s*\)"""
+    assert re.search(pat_re, raw), "negRe 须 pat.split(占位{{NEG}}).join(RULES.neg_chars)——分隔串是契约（变异 H/I）"
 
 
 def test_validate_nv_dispatch_order():
     """R16-1 针2／R17-3：validate 的 nv 循环依序 negRe(forbid_pattern)→else if(forbid)→negRe(combo)。
     被检文本先剥注释再剥字符串字面量——三串写进死串骗不过（真 validate 里那三串不在字符串内，
     位置关系不变）。变异 B（else if 改 if）／E（三串死串＋new RegExp(p)）→ 本针红。"""
-    js = _strip_js_strings(_strip_js_comments(re.search(r"<script>(.*?)</script>", HTML, re.S).group(1)))
+    js = _js_code_only(re.search(r"<script>(.*?)</script>", HTML, re.S).group(1))
     vbody = re.search(r"function validate\(d\)\{(.*?)\n\}", js, re.S).group(1)
     a = vbody.find("negRe(rule.forbid_pattern)")
     b = vbody.find("else if (rule.forbid)")
@@ -505,6 +577,13 @@ def test_no_raw_regexp_on_patterns():
     """R16-1 针3：全文不许 new RegExp(rule.forbid_pattern)/new RegExp(rule.combo_pattern)——
     必须经 negRe 解析 {{NEG}}，直接 new RegExp 会让占位退化成 ASCII 类、守卫全失效。
     变异 A（negRe 换回 new RegExp）→ 本针红。对剥注释后文本。"""
-    js = _strip_js_comments(re.search(r"<script>(.*?)</script>", HTML, re.S).group(1))
+    js = _js_code_only(re.search(r"<script>(.*?)</script>", HTML, re.S).group(1))
     assert "new RegExp(rule.forbid_pattern)" not in js, "forbid_pattern 须经 negRe，不许直接 new RegExp"
     assert "new RegExp(rule.combo_pattern)" not in js, "combo_pattern 须经 negRe，不许直接 new RegExp"
+
+def test_js_code_only_keeps_real_code():
+    """R18-4：扫描器不吃真代码——对真 HTML 剥完仍含关键结构，防整段吞代码致针反向误红/恒真。"""
+    js = _js_code_only(re.search(r"<script>(.*?)</script>", HTML, re.S).group(1))
+    for needle in ("function negRe(pat){", "function validate(d){", "RULES.neg_chars", "else if (rule.forbid)"):
+        assert needle in js, needle
+
