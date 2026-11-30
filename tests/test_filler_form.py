@@ -1328,7 +1328,8 @@ def test_destructure_scanner_positive_control():
     # R27 正控两：等号前缀（紧凑链式）＋关键词前缀（无空白声明式）——删 = →正控1红2绿；删关键词分支→正控2红1绿
     assert any("validate" in _names_in_pattern(s) for s in _assign_lhs_body("var x=[validate]=[f]"))
     assert any("validate" in _names_in_pattern(s) for s in _assign_lhs_body("var{validate}=obj"))
-    # R27 第三正控（隔离空白族 \s-in-class）：foo [validate]=[f] 空格前缀非 =/关键词/分隔符/行首，
-    #    只有 \s 在字符类里才命中。注：var y = {validate} = … 由 = 分支＋\s* 后缀吸收空格，删 \s 仍绿，
-    #    故另立此靶专钉空白族——删 \s →本断言红（删 =/删关键词仍绿），三互夹各只杀自己那条。
-    assert any("validate" in _names_in_pattern(s) for s in _assign_lhs_body("foo [validate]=[f]"))
+    # R27 第三正控（隔离空白族 \s-in-class）：var x 声明后换行＋空格＋合法数组解构 [validate]=[f]，
+    #    真重绑 validate 非计算属性（审码 1311 指 foo [validate] 是计算属性误红口径，框架 1314 裁换此靶）。
+    #    前导 \n＋空格只有 \s 在字符类里才命中（串首 ' [validate]' 会被 ^＋\s* 吸收钉不住，probe 验）——
+    #    删 \s →本断言红（删 =/删关键词仍绿），三互夹各只杀自己那条。
+    assert any("validate" in _names_in_pattern(s) for s in _assign_lhs_body("var x" + chr(10) + " [validate]=[f]"))
