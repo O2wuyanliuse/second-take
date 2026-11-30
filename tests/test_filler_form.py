@@ -183,6 +183,8 @@ MUTATION_CASES = (
     ("X41", "var y" + chr(10) + chr(9) + chr(9) + chr(9) + "{validate} = {validate:f};", ("test_hot_names_not_rebound_anywhere",)),
     # R28-补一（同根）：994 行 [H]= 宽网红侧牙——var 是关键字不排除，var [validate]= 仍红
     ("X42", "var [validate]=[function(d){return[];}];", ("test_hot_identifiers_unique",)),
+    # R28-补二：接收者收口——this[validate]= 经典脚本里重绑全局（this===window），_RECEIVERS 不排除仍红
+    ("X43", "this[validate] = [function(d){return[];}];", ("test_hot_identifiers_unique",)),
 )
 FALSE_POSITIVE_GOODS = (
     "var x = this.value;",
@@ -212,6 +214,8 @@ FALSE_POSITIVE_GOODS = (
     # R28-补一必绿追加：tab 分隔成员写（按行排除）＋三目无赋值左侧
     "obj" + chr(9) + "[validate] = 1;",
     "var t = a ? [1] : [2];",
+    # R28-补二必绿追加：无空格成员写（obj[validate]=1，普通对象名非接收者，两网同口径排除）
+    "obj[validate] = 1;",
 )
 
 # R26-10/11：解构类覆盖改「括号配对扫描」——取代 R26-8 旧正则取段（正则只覆盖同一行扁平
@@ -291,31 +295,34 @@ def _for_head_body(code):
 
 # R28：语句关键字（前缀边界类邻接 [/{ 算解构赋值语句首，非成员访问）
 _STMT_KEYWORDS = ("var", "let", "const", "return", "else", "do", "throw",
-                  "yield", "await", "case", "typeof", "void", "new", "delete")
+                  "yield", "await", "case", "typeof", "void", "new", "delete", "in", "of")
+# R28-补二：接收者——经典脚本里 this===window，this[validate]= 重绑全局，不算成员写（仍红）
+_RECEIVERS = ("this", "window", "globalThis", "document", "self", "top", "parent")
 
 
 def _member_write_prefix(code, p):
-    r"""R28-补一（按行）：p 是空白前缀下标，回看**同一行**前面的标识符，不是语句关键字才算成员访问。
-    回看只走空格/tab，撞到换行或文本首就 return False（语句边界＝重绑）。仅空白前缀生效——
-    =,?:> 运算符前缀不走此排除（否则 x=[validate]= 逃掉）。"""
+    r"""R28-补二：p 是 [ 或 { 的下标（括号下标，两处调用同签名）。回看**同一行**紧邻的普通对象名
+    才算成员写（obj [k]=1／obj[k]=1）；this/window/globalThis/document/self/top/parent 一律不算
+    ——那是重绑全局。回看只走空格/tab，撞换行或文本首 return False（语句边界＝重绑）。
+    运算符前缀（=,?:>）前一字符非标识符，identifier$ 不匹配自然 return False，照判。"""
     j = p - 1
     while j >= 0 and code[j] in " \t":
         j -= 1
     if j < 0 or code[j] in "\r\n":
         return False
     m = re.search(r"([A-Za-z_$][\w$]*)$", code[: j + 1])
-    return bool(m) and m.group(1) not in _STMT_KEYWORDS
+    return bool(m) and m.group(1) not in _STMT_KEYWORDS and m.group(1) not in _RECEIVERS
 
 
 def _assign_lhs_body(code):
     r"""R28 前缀边界类＋语句关键字：[\s;{}(),=?:>]（补 ?:> 收三元 c?[validate]=／箭头 ()=>[validate]=）
     ＋\b(?:var|let|const|return|else|do|throw|yield|await|case|typeof|void|new|delete)（非声明关键字邻接
-    return[validate]=／else[／do[／throw[ 无空白也收）。空白前缀经 _member_write_prefix 排除成员访问
-    （obj [validate]=1 读键）；运算符前缀照判。取 [/{ 括号段，段后跟赋值符（= += -= &&= ||= ??=，P0）才算
+    return[validate]=／else[／do[／throw[ 无空白也收）。括号下标经 _member_write_prefix（同签名 p=括号）
+    排除成员访问（obj [validate]=1／obj[validate]=1 读键）；接收者 this/window 等仍红。取 [/{ 括号段，段后跟赋值符（= += -= &&= ||= ??=，P0）才算
     解构赋值。仍不收：别名/动态覆盖/拼键/模板串内插/正则字面量内（登账）。"""
     res = []
     for m in re.finditer(r"(?:^|[\s;{}(),=?:>]|\b(?:var|let|const|return|else|do|throw|yield|await|case|typeof|void|new|delete))\s*([\{\[])", code):
-        if code[m.start()] in " \t" and _member_write_prefix(code, m.start()):
+        if _member_write_prefix(code, m.start(1)):
             continue
         i = m.start(1)
         seg, end = _bracket_segment(code, i)
@@ -993,13 +1000,14 @@ def test_hot_identifiers_unique():
     for name in HOT:
         assert len(re.findall(rf"function\s+{name}\s*\(", js)) == 1, (name, "顶层函数只许定义一处")
         assert not re.search(rf"(?<![\w$.]){name}\s*(?:=(?!=)|\+=|&&=|\|\|=|\?\?=)", js), (name, "不许赋值覆盖")
-        # R28-补一（同根）：[H]= 宽网也按行排除成员写——命中位置前若是同行非关键字标识符
+        # R28-补二：[H]= 宽网与 _assign_lhs_body 同签名（p=括号下标 m.start()）、同收口名单——同行普通对象名
         #    （obj [validate]=1／obj\t[validate]=1 读键成员写，不重绑全局）则 continue；
         #    行首/换行/文本首/运算符前缀（var [validate]=／[validate]=／x=[validate]=）仍红。
         for m in re.finditer(rf"\[\s*{name}\s*\]\s*=", js):
             if _member_write_prefix(js, m.start()):
                 continue
-            raise AssertionError((name, "不许方括号/解构赋值覆盖"))
+            raise AssertionError((name, "不许方括号/解构赋值覆盖",
+                                  js[max(0, m.start() - 40):m.start() + 40]))
     raw_src = _js_code_only(_exec_script_code(HTML), strip_strings=False)
     # R25-4：GLOBAL_BANNED 语义正则，js（剥串）与 raw_src（保留串）各查一遍——拼键
     #    window["neg"+"Re"]／globalThis 换行 ["validate"] 剥串后不可见，保留串文本才逮得住。
@@ -1356,8 +1364,8 @@ def test_scanner_targets_meta_guard():
     assert len(EATEN) == 9, len(EATEN)
     assert len(KEPT) == 13, len(KEPT)
     assert OPS == "-*%~^><", OPS
-    assert len(MUTATION_CASES) == 53, len(MUTATION_CASES)
-    assert len(FALSE_POSITIVE_GOODS) == 22, len(FALSE_POSITIVE_GOODS)
+    assert len(MUTATION_CASES) == 54, len(MUTATION_CASES)
+    assert len(FALSE_POSITIVE_GOODS) == 23, len(FALSE_POSITIVE_GOODS)
 
 
 def test_destructure_scanner_positive_control():
@@ -1378,6 +1386,6 @@ def test_destructure_scanner_positive_control():
     #    去 return|else|do|throw →正控1红2绿；去 ?:> →正控2红1绿。
     assert any("validate" in _names_in_pattern(s) for s in _assign_lhs_body("function z(){return[validate]=[f]}"))
     assert any("validate" in _names_in_pattern(s) for s in _assign_lhs_body("c?[validate]=[f]:0"))
-    # R27 第三正控保留（人格 1326／R28-补一按行）：var x 声明后换行＋空格＋[validate]=[f]，真重绑非计算属性。
-    #    前缀是换行⇒调用点 " \t" 不进来⇒不算成员访问⇒检出；删 \s（换行不在前缀类）→本断言红。
+    # R27 第三正控保留（人格 1326／R28-补二统一签名）：var x 声明后换行＋空格＋[validate]=[f]，真重绑非计算属性。
+    #    p=括号下标，回看走空格撞换行 return False⇒不算成员访问⇒检出；删换行 guard（回看跨行）→本断言红。
     assert any("validate" in _names_in_pattern(s) for s in _assign_lhs_body("var x" + chr(10) + " [validate]=[f]"))
