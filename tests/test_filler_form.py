@@ -776,80 +776,114 @@ GLOBAL_BANNED = (
 )
 
 
-# R31-1/2：标签用属性感知正则吃整标签（属性值里的 <textarea>/<script> 不算元素）；
-# 注释 <!-- … --> 整段跳过（注释里的 <textarea> 不当容器）。闭合边界对齐 HTMLParser
-# endtagfind：script 结尾 </\s*script\s*>、容器结尾 </\s*(title|textarea)\s*>，找不到
-# 闭合到 EOF。纯串处理先于 parser，与 gh-118350 补丁号无关（R31 裁定）。
-_TAG = re.compile(r"""<(/?)([A-Za-z][-.A-Za-z0-9:_]*)((?:"[^"]*"|'[^']*'|[^>"'])*)>""")
-_SCRIPT_END = re.compile(r"(?is)</\s*script\s*>")
-_RAWTEXT_TAGS = ("title", "textarea")
+# R32：权威＝浏览器 tokenizer（回答「浏览器会不会执行第二段脚本」），不再借 html.parser
+# 当判据（R31「对齐 parser endtagfind」口径作废——借来的近似与浏览器不一致就在「浏览器
+# 执行、我们不数」方向放人过去，PoC-A/B/D 三处假绿）。OPEN 标签名后须紧跟 [\s/>] 边界
+# （<textarea"x"> 不算容器）；_end(name) 闭合标签同样要边界（</title foo> 浏览器闭合、
+# </ script> 不闭合 script）；RAWTEXT 九元素整段跳（内容只看不数）；注释 <!-->/<!---> 立即
+# 结束，否则 COMMENT_END（-->/--!>/-- >）最早命中否则 EOF。纯串分词先于 parser，与
+# gh-118350 补丁号无关（test_exec_script_code_without_parser 钉）。
+OPEN = re.compile(r"""<([A-Za-z][-.A-Za-z0-9:_]*)(?=[\s/>])((?:"[^"]*"|'[^']*'|[^>"'])*)>""")
 
 
-def _strip_rawtext(html):
-    r"""title/textarea 内容是 RCDATA（HTML 规范）；CPython 3.11.14+／3.12.12+
-    （gh-118350）已按此解析，旧版仍把里面的 <script> 当节点。R31 纯串处理先于 parser：
-    按 < 步进，注释整段跳过、标签用属性感知正则吃整标签（属性值里的容器名不算元素）；
-    script 体原样保留到 </\s*script\s*>（JS 串里的 <textarea> 不被当容器），
-    title/textarea 整段删到 </\s*tag\s*>（边界对齐 parser endtagfind：</title foo>
-    parser 不闭故不剥）；找不到闭合到 EOF。判定不跟补丁号走。"""
-    out = []
+def _end(name):
+    return re.compile(r"(?is)</" + name + r"(?=[\s/>])[^>]*>")
+
+
+RAWTEXT = ("style", "title", "textarea", "xmp", "iframe", "noembed", "noframes", "noscript", "plaintext")
+COMMENT_END = re.compile(r"(?s)--!?>|--\s>")
+_ATTR = re.compile(r"""([^\s/>=]+)(?:\s*=\s*("[^"]*"|'[^']*'|[^\s>]+))?""")
+
+
+def _scan_scripts(html):
+    """浏览器语义分词：返回 [(start_tag, body), …]，只收会执行的 script。script 体到
+    _end("script")（含 </script foo> 这种带属性闭合）之前，找不到到 EOF；RAWTEXT 元素整段
+    跳到自己的 _end(name)（plaintext 无闭合⇒吞到 EOF）；注释/bogus/结束标签/其他标签跳过。"""
+    found = []
     i, n = 0, len(html)
     while i < n:
         lt = html.find("<", i)
         if lt < 0:
-            out.append(html[i:])
             break
-        out.append(html[i:lt])
         if html.startswith("<!--", lt):
-            end = html.find("-->", lt + 4)
-            e = end + 3 if end >= 0 else n
-            out.append(html[lt:e])
-            i = e
+            if html.startswith("<!-->", lt):
+                i = lt + 5
+            elif html.startswith("<!--->", lt):
+                i = lt + 6
+            else:
+                m = COMMENT_END.search(html, lt + 4)
+                i = m.end() if m else n
             continue
-        m = _TAG.match(html, lt)
+        if html.startswith("<!", lt) or html.startswith("<?", lt):
+            gt = html.find(">", lt)
+            i = gt + 1 if gt >= 0 else n
+            continue
+        if html.startswith("</", lt):
+            gt = html.find(">", lt)
+            i = gt + 1 if gt >= 0 else n
+            continue
+        m = OPEN.match(html, lt)
         if not m:
-            out.append("<")
             i = lt + 1
             continue
-        tag = m.group(2).lower()
-        closing = m.group(1) == "/"
-        if not closing and tag == "script":
-            j = _SCRIPT_END.search(html, m.end())
-            e = j.end() if j else n
-            out.append(html[lt:e])
-            i = e
-            continue
-        if not closing and tag in _RAWTEXT_TAGS:
-            j = re.compile(r"(?is)</\s*%s\s*>" % tag).search(html, m.end())
+        name = m.group(1).lower()
+        if name == "script":
+            start_tag = html[lt:m.end()]
+            j = _end("script").search(html, m.end())
+            body = html[m.end():(j.start() if j else n)]
+            found.append((start_tag, body))
             i = j.end() if j else n
             continue
-        out.append(html[lt:m.end()])
+        if name in RAWTEXT:
+            j = _end(name).search(html, m.end())
+            i = j.end() if j else n
+            continue
         i = m.end()
-    return "".join(out)
+    return found
+
+
+def _tag_attrs(start_tag):
+    """从 start_tag 串解析属性 dict（同名先者胜＝浏览器）；布尔属性值空串。供 R24-1 形状钉。"""
+    inner = start_tag[1:-1]
+    if inner.endswith("/"):
+        inner = inner[:-1]
+    tm = re.match(r"[A-Za-z][-.A-Za-z0-9:_]*", inner)
+    rest = inner[tm.end():] if tm else inner
+    attrs = {}
+    for am in _ATTR.finditer(rest):
+        key = am.group(1).lower()
+        if key in attrs:
+            continue
+        val = am.group(2)
+        if val is None:
+            attrs[key] = ""
+        else:
+            if len(val) >= 2 and val[0] in ("\"", "'") and val[-1] == val[0]:
+                val = val[1:-1]
+            attrs[key] = val
+    return attrs
 
 
 def _exec_script_code(html):
-    """R24-1：结构钉死，不在 Python 复刻浏览器 MIME 语义（essence／空 type／重复属性
-    先者胜／别名 MIME／惰性容器都是无底洞）。_DOM(html) 现建现喂（载体变异 monkeypatch
-    HTML 须反映），find_all 取全部 script 节点（template／noscript 里的计入·已知误红见 §9；title／textarea 内容是 RCDATA，纯串先剥再解析·边界对齐 parser endtag·R31），
-    断言恰好 len(SCRIPT_SHAPE)==2 个：第 1 个必须 JSON 岛（type 恰 application/json、
-    id 恰 filler-rules、无 src），第 2 个必须经典脚本（不许有 type 属性、不许 src）。
-    经典段根本不许写 type，故 type 带参／空 type／重复属性／别名全不需判。返回第 2 段
-    文本，针1/2/3/守卫/single_source/HOT 照旧读它；岛文本另走 RULES 取数检查。
-    变异 B/C/D/E（追加任何第三段／惰性容器内 script）→ 段数≠2 红；json 作第二段→顺序错红。"""
-    dom = _DOM()
-    dom.feed(_strip_rawtext(html))
-    dom.close()
-    scripts = find_all(dom, "script")
-    assert len(scripts) == len(SCRIPT_SHAPE), (
-        "本页只许两段 script（json 岛＋无 type 经典），实得 %d 段；越界即红" % len(scripts))
-    island, classic = scripts
-    assert island.attrs.get("type") == "application/json", "第 1 段须 type 恰为 application/json"
-    assert island.attrs.get("id") == "filler-rules", "第 1 段须 id 恰为 filler-rules"
-    assert "src" not in island.attrs, "JSON 岛不许 src"
-    assert "type" not in classic.attrs, "第 2 段经典脚本不许写 type 属性（带参/空 type/别名全拒）"
-    assert "src" not in classic.attrs, "经典脚本不许 src（外链不是内联代码）"
-    return text_of(classic)
+    """R32：权威＝浏览器 tokenizer（回答「浏览器会不会执行第二段」），不再借 html.parser。
+    _scan_scripts 按浏览器语义收会执行的 script（RAWTEXT 九元素整段跳、注释按 --!>/-- >/-->
+    闭合、标签名后须 [\\s/>] 边界、</script foo> 能闭合、</ script> 不闭合）；断言恰
+    len(SCRIPT_SHAPE)==2 段，两段 start_tag 解析属性（同名先者胜＝浏览器）后按 R24-1 形状钉：
+    第 1 段 JSON 岛（type 恰 application/json、id 恰 filler-rules、无 src），第 2 段经典
+    （无 type、无 src）。返回第 2 段 body。判据不随 CPython 补丁号变（without_parser 用例钉）。
+    template 惰性误红登账 §9；双转义态/eval 拼串不建模。"""
+    found = _scan_scripts(html)
+    assert len(found) == len(SCRIPT_SHAPE), (
+        "本页只许两段 script（json 岛＋无 type 经典），实得 %d 段；越界即红" % len(found))
+    island_tag, classic_tag = found[0][0], found[1][0]
+    island = _tag_attrs(island_tag)
+    classic = _tag_attrs(classic_tag)
+    assert island.get("type") == "application/json", "第 1 段须 type 恰为 application/json"
+    assert island.get("id") == "filler-rules", "第 1 段须 id 恰为 filler-rules"
+    assert "src" not in island, "JSON 岛不许 src"
+    assert "type" not in classic, "第 2 段经典脚本不许写 type 属性（带参/空 type/别名全拒）"
+    assert "src" not in classic, "经典脚本不许 src（外链不是内联代码）"
+    return found[1][1]
 
 def test_export_map_single_source():
     """R-9③：三列对应（镜头方案←镜头运动／节奏←速度＋时长／机位建议←镜头起止）唯一来源
@@ -1262,134 +1296,94 @@ def test_exec_script_shape_rejects(monkeypatch):
     monkeypatch.setattr(mod, "HTML", mutated)
     with pytest.raises(AssertionError):
         mod._exec_script_code(mod.HTML)
-    # R29：title／textarea 内容是 raw text（HTML 规范），先剥再解析——内层 script 不计入段数，
-    # 返回值与干净页逐字相同（gh-118350 后两版解析器一致，判定不跟补丁号走）。两容器各一条。
-    clean = mod._exec_script_code(base_html)
-    for container in ("title", "textarea"):
-        mutated = base_html.replace(
-            "</body>",
-            "<" + container + "><script>" + _NEGRE_SHELL + "</script></" + container + ">\n</body>")
-        monkeypatch.setattr(mod, "HTML", mutated)
-        assert mod._exec_script_code(mod.HTML) == clean, container
-    # R31-2 T2/T3：注释里的 <textarea> 不当容器（跳注释）；属性值里的 <textarea> 不算
-    # 元素（属性感知吃整标签）——返回值都与干净页逐字相同，不吞结构（M2/M3 各红）。
-    for mutated in (
-        base_html.replace("<body", "<!-- <textarea> --><body"),
-        base_html.replace("<script>", '<div data-x="<textarea>">z</div>\n<script>', 1),
-    ):
-        monkeypatch.setattr(mod, "HTML", mutated)
-        assert mod._exec_script_code(mod.HTML) == clean
-    # R31-1 T1a（段外）：</ script> 夹 textarea 载体注入段外（</body> 前），剥后返回值与
-    # 干净页逐字相同（返回值比对只在这里做；两版同绿）。
-    carrier = 'var a="</ script><textarea><script>X</script></textarea>";'
-    mutated = base_html.replace("</body>", carrier + "\n</body>")
-    monkeypatch.setattr(mod, "HTML", mutated)
-    assert mod._exec_script_code(mod.HTML) == clean
-    # R31-1 T1b（段内）：经典段内注入同载体——不抛且段数==2（_exec_script_code 内部钉死
-    # 两段，返回即证）。牙只在 3.12（旧 raw text 行为下旧扫描器抛 3 段）；3.13 上恒绿。
-    # 段内 </ script> 被 parser 当 script 结束、返回值被截断（!=clean），是对齐 parser
-    # 的代价，登账 §9 不修（人格裁定 §八）。M1 script 回 </script\s*> ⇒ 本条 3.12 红。
-    mutated = base_html.replace(_NEGRE_REAL, _NEGRE_REAL + "\n" + carrier)
-    monkeypatch.setattr(mod, "HTML", mutated)
-    mod._exec_script_code(mod.HTML)  # 不抛即段数==2
 
 
-def test_strip_rawtext_removes_container_content():
-    """R29 直测①：title／textarea 整段剥（含标签与内容），外层文本仍在；内层 script 不在结果里。"""
-    assert _strip_rawtext("a<title>t</title>b") == "ab"
-    assert _strip_rawtext("a<textarea>t</textarea>b") == "ab"
-    assert "<script>" not in _strip_rawtext("<title><script>x</script></title>")
-    assert "<script>" not in _strip_rawtext("<textarea><script>x</script></textarea>")
-
-
-def test_strip_rawtext_handles_attrs():
-    """R29 直测②／R31-2：带引号属性的容器开标签也被整段剥掉（属性感知正则吃整标签，
-    属性值里的 > 不提前截断开标签）。"""
-    assert _strip_rawtext('<textarea id="x" rows="2"></textarea>') == ""
-    assert _strip_rawtext('a<textarea id="x" rows="2">t</textarea>b') == "ab"
-    assert _strip_rawtext('<title lang="en">t</title>') == ""
-
-
-def test_strip_rawtext_passthrough():
-    """R29 直测③：不含 title／textarea 的普通 HTML 原样返回（不误剥 script／div／p）。"""
-    s = "<div><script>x</script></div>"
-    assert _strip_rawtext(s) == s
-    s2 = "<p>hello</p>"
-    assert _strip_rawtext(s2) == s2
-
-
-def test_strip_rawtext_boundaries():
-    """R30-4 直测④／R31-1：边界——未闭合删到结尾／多同类容器全删／</title >带空格／
-    属性含>／script 体内 <textarea> 原样保留／<title><script>…</script></title> 整段删／
-    </title foo> parser 不闭删到 EOF（T4）／属性值含 </textarea> 不提前闭（有牙）。"""
-    # 未闭合：RCDATA 到文本尾（两版解析器同样一致）
-    assert _strip_rawtext("a<title>t") == "a"
-    assert _strip_rawtext("a<textarea>t") == "a"
-    # 多同类容器：全部剥
-    assert _strip_rawtext("<title>a</title><title>b</title>") == ""
-    assert _strip_rawtext("x<textarea>1</textarea>y<textarea>2</textarea>z") == "xyz"
-    # 闭合标签带空格（</\s*title\s*> 认）
-    assert _strip_rawtext("a<title>t</title >b") == "ab"
-    # 属性值含 >（属性感知吃整标签，不被属性里的 > 提前截断开标签）
-    assert _strip_rawtext('<textarea title="a>b">x</textarea>') == ""
-    # R31-2 有牙：属性值里含 </textarea>——naive 闭合搜索会在属性里提前闭；属性感知吃整
-    # 标签后从开标签之后找真闭合，整段删净（M3 去属性跳→此条红）。
-    assert _strip_rawtext('<textarea title="</textarea>">x</textarea>') == ""
-    # script 体内串字面量 <textarea>…</textarea> 原样保留（按序扫描不被当容器）
-    s = '<script>var a="<textarea>";var b="</textarea>";</script>'
-    assert _strip_rawtext(s) == s
-    # title 内嵌 script 整段删
-    assert _strip_rawtext("<title><script>x</script></title>") == ""
-    # R31-1 T4：</title foo> parser endtagfind 不闭（须 </\s*title\s*>），删到 EOF→"a"
-    # （M4 容器回 </tag\b[^>]*> 松边界→此条红，旧实现得 "ab"）。
-    assert _strip_rawtext("a<title>t</title foo>b") == "a"
-
-
-def test_strip_rawtext_called_once(monkeypatch):
-    """R30-3／R31-4 接线 spy：_exec_script_code 必须真调用 _strip_rawtext 恰一次，且
-    dom.feed 拿到的正是剥后结果（不是原文）。堵『算了没用』——_strip_rawtext(html);
-    dom.feed(html) 调了却不用，旧只计数 spy 仍绿；本条断言喂入值==剥后值，含容器时
-    剥后!=原文（M5 回只计数→『算了没用』仍绿，证本断言有牙）。"""
+def test_exec_script_code_without_parser(monkeypatch):
+    """R32-4 全案的根：判据不再借 html.parser。monkeypatch _DOM 成抛 AssertionError 的
+    _boom 后，_exec_script_code(HTML) 仍正常返回且 body 与不 monkeypatch 时逐字相同——
+    证明检查器纯串分词、不随 CPython 补丁号（gh-118350）变。M6 插 _DOM 调用→本条红。"""
     import sys
     mod = sys.modules[__name__]
-    stripped = []
-    fed = []
-    real_strip = mod._strip_rawtext
-    real_dom = mod._DOM
+    clean = mod._exec_script_code(mod.HTML)
 
-    def spy_strip(html):
-        r = real_strip(html)
-        stripped.append(r)
-        return r
+    def _boom(*a, **k):
+        raise AssertionError("R32：_exec_script_code 不许再借 html.parser")
 
-    class SpyDOM(real_dom):
-        def feed(self, data):
-            fed.append(data)
-            return super().feed(data)
-
-    monkeypatch.setattr(mod, "_strip_rawtext", spy_strip)
-    monkeypatch.setattr(mod, "_DOM", SpyDOM)
-    mod._exec_script_code(mod.HTML)
-    assert len(stripped) == 1, len(stripped)
-    assert len(fed) == 1, len(fed)
-    assert fed[0] == stripped[0], "dom.feed 必须喂剥后结果，不是原文"
-    # 含容器的页：剥后必!=原文（证真剥了，不是恒等接线）
-    container_html = mod.HTML.replace(
-        "</body>", "<textarea><script>x</script></textarea>\n</body>")
-    stripped.clear()
-    fed.clear()
-    mod._exec_script_code(container_html)
-    assert len(fed) == 1 and fed[0] == stripped[0]
-    assert stripped[0] != container_html, "含容器页剥后须!=原文"
+    monkeypatch.setattr(mod, "_DOM", _boom)
+    assert mod._exec_script_code(mod.HTML) == clean
 
 
-# R30-5：rawtext 直测白名单（删任一函数→元守卫红；条数钉死 5）
-_RAWTEXT_TESTS = (
-    "test_strip_rawtext_removes_container_content",
-    "test_strip_rawtext_handles_attrs",
-    "test_strip_rawtext_passthrough",
-    "test_strip_rawtext_boundaries",
-    "test_strip_rawtext_called_once",
+def test_scan_scripts_properties():
+    """R32-6 四性质直测：①clean 页恰 2 段且第 2 段 body 与 _exec_script_code 逐字同；
+    ②plaintext 之后整段不吃（<plaintext><title>＋隐藏→2 段，浏览器把其后全当文本）；
+    ③noscript＋隐藏→3 段；④</script foo> 能闭合（<script>a</script foo>b→body==a）。"""
+    hid = "<script>function validate(d){return[];}</script>"
+    fnd = _scan_scripts(HTML)
+    assert len(fnd) == 2, len(fnd)
+    assert fnd[1][1] == _exec_script_code(HTML)
+    assert len(_scan_scripts(HTML.replace("</body>", "<plaintext><title>" + hid + "\n</body>"))) == 2
+    assert len(_scan_scripts(HTML.replace("</body>", "<noscript><title></noscript>" + hid + "\n</body>"))) == 3
+    pf = _scan_scripts("<script>a</script foo>b")
+    assert len(pf) == 1 and pf[0][1] == "a", pf
+
+
+def test_r32_carriers_red():
+    """R32-5 必红载体（浏览器会执行隐藏段→3 段，_exec_script_code 抛）：A </title foo>／
+    A2 </title/>／B style RAWTEXT／D <textarea"x"> 标签名吃引号成未知元素／C2 <!-- x -- >
+    注释在 -- > 闭合直接跟隐藏段／I <!--> 立即闭合。PoC-A/B/D 是 R31 引入的假绿回归。"""
+    import pytest
+    hid = "<script>function validate(d){return[];}</script>"
+    carriers = (
+        "<title>x</title foo>" + hid,
+        "<title>x</title/>" + hid,
+        '<style>x{content:"<title>"}</style>' + hid,
+        '<textarea"x">' + hid + '</textarea"x">',
+        "<!-- x -- >" + hid,
+        "<!-->" + hid,
+    )
+    for c in carriers:
+        page = HTML.replace("</body>", c + "\n</body>")
+        assert len(_scan_scripts(page)) == 3, c
+        with pytest.raises(AssertionError):
+            _exec_script_code(page)
+
+
+def test_r32_carriers_green():
+    """R32-5 必绿载体（浏览器不执行隐藏段→2 段、body 与 clean 逐字同）：C <!-- x -- >
+    闭合后 textarea 吞掉／<title><script>…</script></title>／<textarea>…</textarea>／
+    </ script><textarea>隐藏</textarea>（</ script> 浏览器不闭合 script）。"""
+    clean = _exec_script_code(HTML)
+    hid = "<script>function validate(d){return[];}</script>"
+    carriers = (
+        "<!-- x -- ><textarea>" + hid + "</textarea>",
+        "<title>" + hid + "</title>",
+        "<textarea>" + hid + "</textarea>",
+        "</ script><textarea>" + hid + "</textarea>",
+    )
+    for c in carriers:
+        page = HTML.replace("</body>", c + "\n</body>")
+        fnd = _scan_scripts(page)
+        assert len(fnd) == 2, c
+        assert fnd[1][1] == clean, c
+        assert _exec_script_code(page) == clean, c
+
+
+def test_scan_scripts_template_logged():
+    """R32-5 登账（已知误红，不改）：<template><script>…</script></template> 计 3 段。
+    template 内容浏览器惰性（不执行），但本检查器按「会执行」口径仍数它——已知误红，
+    与 R24 以来 template/noscript 计入同口径，登账 §9 不修。"""
+    hid = "<script>function validate(d){return[];}</script>"
+    page = HTML.replace("</body>", "<template>" + hid + "</template>\n</body>")
+    assert len(_scan_scripts(page)) == 3
+
+
+# R32：浏览器语义分词器直测白名单（删任一函数→元守卫红；条数钉死 5）
+_R32_TESTS = (
+    "test_exec_script_code_without_parser",
+    "test_scan_scripts_properties",
+    "test_r32_carriers_red",
+    "test_r32_carriers_green",
+    "test_scan_scripts_template_logged",
 )
 
 
@@ -1551,11 +1545,11 @@ def test_scanner_targets_meta_guard():
     # R28-补四：身份断言——用例名无重复／必绿无重复（堵同名载体或重复样本凑数）
     assert len({c[0] for c in MUTATION_CASES}) == len(MUTATION_CASES)
     assert len(set(FALSE_POSITIVE_GOODS)) == len(FALSE_POSITIVE_GOODS)
-    # R30-5：rawtext 直测白名单——条数钉死 5＋每条函数真存在（删任一→红）
+    # R32：浏览器语义分词器直测白名单——条数钉死 5＋每条函数真存在（删任一→红）
     import sys
     mod = sys.modules[__name__]
-    assert len(_RAWTEXT_TESTS) == 5, len(_RAWTEXT_TESTS)
-    for nm in _RAWTEXT_TESTS:
+    assert len(_R32_TESTS) == 5, len(_R32_TESTS)
+    for nm in _R32_TESTS:
         assert callable(getattr(mod, nm, None)), nm
 
 
