@@ -591,18 +591,22 @@ def test_filler_chain_structural_closure():
 
 
 def test_negre_definition_real():
-    """R16-1 针1／R17／R18／R19-2：negRe 是契约函数，body 只许一条 return 表达式。
-    先对剥串文本钉记号（空壳死串骗不过），再从原文取函数体钉契约：整段匹配
+    """R16-1 针1／R17／R18／R19-2／R20-1：negRe 是契约函数，body 只许一条 return 表达式。
+    先对剥串文本钉记号（空壳死串骗不过），再从「剥注释保留串」文本取函数体钉契约
+    （R20-1：行注释里的合法副本骗不过）：整段匹配
     return new RegExp(pat.split(占位{{NEG}}).join(RULES.neg_chars));／反引号0／
-    除分隔串引号外无引号／无注释。变异 C/D/F/G/H/I＋人格两载体（嵌套模板/加号后正则）→红。"""
+    除分隔串引号外无引号／无注释。变异 C/D/F/G/H/I/J＋人格两载体（嵌套模板/加号后正则）→红。"""
     js = _js_code_only(re.search(r"<script>(.*?)</script>", HTML, re.S).group(1))
     m = re.search(r"function negRe\(pat\)\{(.*?)\n?\}", js, re.S)
     assert m, "缺 negRe 定义（变异 C：删整行）"
     body = m.group(1)
     assert "RULES.neg_chars" in body, "negRe 须从岛常量 neg_chars 取字集（变异 D：空壳死串）"
     assert "split" in body and "join" in body, "negRe 须 split/join 解析 {{NEG}} 占位"
-    # R19-2：从原文取契约函数体（单行/折行，} 后空格+换行/EOF 收，避 {{NEG}} 里 } 提前闭合）
-    raw_m = re.search(r"function negRe\(pat\)\{(.*?)\}[ \t]*(?:\n|$)", HTML, re.S)
+    # R19-2／R20-1：从「只剥注释、保留字符串」文本取契约函数体——行注释里的合法副本被剥掉
+    #    不再骗过 raw_m（变异J）；保留字符串故真函数 split("{{NEG}}") 引号仍在，fullmatch 可判。
+    #    } 后空格+换行/EOF 收，避 {{NEG}} 里 } 提前闭合。
+    raw_src = _js_code_only(re.search(r"<script>(.*?)</script>", HTML, re.S).group(1), strip_strings=False)
+    raw_m = re.search(r"function negRe\(pat\)\{(.*?)\}[ \t]*(?:\n|$)", raw_src, re.S)
     assert raw_m, "缺 negRe 原文函数体"
     rbody = raw_m.group(1)
     body_re = r"""return\s+new\s+RegExp\(\s*pat\.split\(\s*(["'])\{\{NEG\}\}\1\s*\)\.join\(\s*RULES\.neg_chars\s*\)\s*\)\s*;"""
@@ -693,21 +697,25 @@ def test_js_code_only_synthetic_targets():
 
 
 def test_negre_dead_carriers_rejected(monkeypatch):
-    """R19-2：人格两载体（嵌套模板／加号后正则）＋体外死串对照，注入后针1 必红。"""
+    """R19-2／R20-2：人格两载体（嵌套模板／加号后正则）＋体外死串对照＋变异J
+    （行注释放合法 negRe 副本＋真函数 pat.split("")），注入后针1 必红。"""
     import sys
     import pytest
     mod = sys.modules[__name__]
     BT = "`"
     real = 'function negRe(pat){ return new RegExp(pat.split("{{NEG}}").join(RULES.neg_chars)); }'
     dead = 'pat.split("{{NEG}}").join(RULES.neg_chars)'
+    split_empty = 'function negRe(pat){ return new RegExp(pat.split("").join(RULES.neg_chars)); }'
     carriers = [
         "function negRe(pat){ var _k = " + BT + "a${ " + BT + dead + BT + " }b" + BT + "; return new RegExp(pat); }",
         "function negRe(pat){ var _k = 1 + /" + dead + "/.source.length; return new RegExp(pat); }",
         "function negRe(pat){ return new RegExp(pat); } var _doc = '" + dead + "';",
+        "// " + real + "\n" + split_empty,   # R20-2 变异J：行注释合法副本＋真函数 split("")
     ]
-    assert real in HTML
+    base_html = HTML   # R20-2：每个载体都对原始 HTML 替换——monkeypatch 逐轮改 mod.HTML，
+    assert real in base_html   #    若直接读 HTML 会累积上一轮替换、real 已不在，后续载体（含J）落空
     for carrier in carriers:
-        mutated = HTML.replace(real, carrier)
+        mutated = base_html.replace(real, carrier)
         monkeypatch.setattr(mod, "HTML", mutated)
         with pytest.raises(AssertionError):
             mod.test_negre_definition_real()
