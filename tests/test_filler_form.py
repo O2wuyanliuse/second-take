@@ -798,17 +798,38 @@ def _ascii_lower(s):
     return "".join(chr(ord(c) + 32) if "A" <= c <= "Z" else c for c in s)
 
 
+FOREIGN_ROOTS = ("svg", "math")
+INTEGRATION = ("desc", "title", "foreignobject", "mi", "mo", "mn", "ms", "mtext")
+
+
+def _mode(stack):
+    """R36-1 插入模式：栈顶往下找第一个集成点→html／foreign 根→foreign／走完→html。
+    annotation-xml encoding=text/html|application/xhtml+xml 也算集成点（恢复 HTML 规则）。
+    RAWTEXT/plaintext 只在 html 模式生效；foreign（SVG/MathML 非集成点）按普通标签走。"""
+    for nm, attrs in reversed(stack):
+        if nm == "annotation-xml" and _ascii_lower(attrs.get("encoding") or "") in (
+            "text/html", "application/xhtml+xml"
+        ):
+            return "html"
+        if nm in INTEGRATION:
+            return "html"
+        if nm in FOREIGN_ROOTS:
+            return "foreign"
+    return "html"
+
+
 def _find_end(html, start, name):
-    """从 start 起找 name 的结束标签，返回标签结束后的下标；找不到返回 None（R35-1）。
-    与开标签同一把尺子：_read_tag(end=True) 属性感知，引号内 > 不算收尾；解析不出跳过
-    这处 </ 继续（i+2），不退回 find(">")；找不到吃 EOF。"""
+    """从 start 起找 name 的结束标签，返回 (结束标签起点, 标签结束后下标)；找不到 None
+    （R35-1／R36-3⑤：返 tuple 省掉调用方二次 find，body 取法随之改）。与开标签同一把尺子：
+    _read_tag(end=True) 属性感知，引号内 > 不算收尾；解析不出跳过这处 </ 继续（i+2），
+    不退回 find('>')；找不到吃 EOF。"""
     i = html.find("</", start)
     while i != -1:
         t = _read_tag(html, i, end=True)
         if t is not None:
             nm, _attrs, end, is_end = t
             if is_end and nm == name:
-                return end
+                return i, end
         i = html.find("</", i + 2)
     return None
 
@@ -886,8 +907,13 @@ def _scan_scripts(html):
     """浏览器语义分词：返回 [(attrs, body), …]，只收会执行的 script。起始标签走 _read_tag
     （规范状态机）；script 体与 RAWTEXT 八元素收尾统一走 _find_end（R35-1：与开标签同一把
     尺子，属性感知，引号内 > 不算收尾）；plaintext 之后到 EOF 全是文本；注释 <!--> / <!--->
-    立即闭合，其余吃到 _comment_end；<! / <? / </ 跳 >；其他标签跳过。"""
+    立即闭合，其余吃到 _comment_end；<! / <? 跳 >；</ 走 _read_tag(end=True) 属性感知，
+    解析不出跳 i+2（R36-3③：与 _find_end 同一把尺子，不退回 find>）。R36-1：维护 stack
+    （名,属性），_mode(stack) 判插入模式——RAWTEXT/
+    plaintext 只在 html 模式生效，foreign（SVG/MathML 非集成点）按普通标签走（内层 script
+    会执行）；script 不区分模式。起始入栈（自闭合不入），结束出栈到匹配（找不到忽略）。"""
     found = []
+    stack = []
     i, n = 0, len(html)
     while i < n:
         lt = html.find("<", i)
@@ -910,9 +936,13 @@ def _scan_scripts(html):
             t = _read_tag(html, lt, end=True)
             if t:
                 i = t[2]
+                nm = t[0]
+                for k in range(len(stack) - 1, -1, -1):
+                    if stack[k][0] == nm:
+                        del stack[k:]
+                        break
             else:
-                gt = html.find(">", lt)
-                i = gt + 1 if gt >= 0 else n
+                i = lt + 2
             continue
         t = _read_tag(html, lt)
         if not t:
@@ -920,28 +950,24 @@ def _scan_scripts(html):
             continue
         name, attrs, end, _is_end = t
         if name == "script":
-            e = _find_end(html, end, "script")
-            if e is None:
+            se = _find_end(html, end, "script")
+            if se is None:
                 found.append((attrs, html[end:n]))
                 i = n
                 continue
-            # body 到结束标签 "</" 起点 s；_find_end 给标签后下标 e，正向找该标签起点
-            # （不用 rfind：结束标签属性值里可能含 "</"，rfind 会落进属性里）
-            s = html.find("</", end)
-            while s != -1 and s < e:
-                t2 = _read_tag(html, s, end=True)
-                if t2 is not None and t2[2] == e and t2[3] and t2[0] == "script":
-                    break
-                s = html.find("</", s + 2)
+            s, e = se
             found.append((attrs, html[end:s]))
             i = e
             continue
-        if name == "plaintext":
+        mode = _mode(stack)
+        if mode == "html" and name == "plaintext":
             break
-        if name in RAWTEXT:
-            e = _find_end(html, end, name)
-            i = e if e is not None else n
+        if mode == "html" and name in RAWTEXT:
+            se = _find_end(html, end, name)
+            i = se[1] if se is not None else n
             continue
+        if not html[lt:end].rstrip().endswith("/>"):
+            stack.append((name, attrs))
         i = end
     return found
 
@@ -1399,8 +1425,8 @@ def test_scan_scripts_properties():
     ③noscript＋隐藏→3 段；④</script foo> 能闭合（<script>a</script foo>b→body==a）。
     R33 追加四直测：⑤unquoted 属性值含引号 <script foo=a"b>x</script>→1 段 body x；
     ⑥</script > 带空格闭合→1 段 body x；⑦<textarea"x"> 引号断名→0 段；⑧纯文本→0 段。
-    R35-3 收尾同一把尺子四直测：⑨style 结束标签属性含 > 仍正确闭合→1 段；⑩_find_end 落最后
-    > 之后；⑪</ſtyle> 非 ASCII 不认→style 吃 EOF→0 段；⑫</script x=">"> 闭合 body 不含结束标签。"""
+    R35-3 收尾同一把尺子四直测（⑨s23／⑩_find_end／⑪</ſtyle>／⑫</script x=">">）R36 裁甲已抽
+    独立函数（test_r35_*，进 _R32_TESTS 白名单），本函数不留内联副本，避免两份判据。"""
     hid = "<script>function validate(d){return[];}</script>"
     fnd = _scan_scripts(HTML)
     assert len(fnd) == 2, len(fnd)
@@ -1423,20 +1449,58 @@ def test_scan_scripts_properties():
     # R34-4 先者胜直测（钉 _read_tag 返回值本身，S23/S24 对照；M3 后者胜→红）
     assert _read_tag('<script type="a" type="b">', 0)[1]["type"] == "a"
     assert _read_tag('<script id="x" id="y">', 0)[1]["id"] == "x"
-    # R34-3 ASCII 空白直测：</scriptVT> 不闭合（VT 非 ASCII 空白）→body 到 EOF（M4 _end 回 \s→红）
+    # R34-3 ASCII 空白直测：</scriptVT> 不闭合（VT 非 ASCII 空白，名字断集不含它）→body 到 EOF
     vt = chr(11)   # VT 垂直制表符
     qv = _scan_scripts('<script a>1</script' + vt + '>2')
     assert len(qv) == 1 and qv[0][1] == '1</script' + vt + '>2', qv
-    # R35-3 收尾与开标签同一把尺子四直测（_find_end 属性感知／_ascii_lower 只折 A–Z）
+    # R35-3 四直测（⑨s23／⑩_find_end／⑪</ſtyle>／⑫</script x=">">）已抽独立函数（R36 裁甲，见 _R32_TESTS），此处不留内联副本
+
+
+def test_r35_style_end_attr_quote():
+    """R35-3⑨（R36 裁甲抽独立）：style 结束标签属性含 > 仍正确闭合→1 段（s23 落点）。
+    _find_end 属性感知，引号内 > 不算收尾；M1/M5 退回 find> →红。"""
     r1 = _scan_scripts('<style>x</style x="><plaintext>"><script>window.__s=1;</script>')
-    assert len(r1) == 1, r1   # 结束标签引号内 > 不算收尾，style 正确闭合，其后 script 计 1
+    assert len(r1) == 1, r1
+
+
+def test_r35_find_end_lands_after_gt():
+    """R35-3⑩（R36 裁甲抽独立）：_find_end 落最后一个 > 之后（R36-3⑤ 返 (start,end) tuple）。"""
     snip = '<style>x</style x=">y">z'
     fe = _find_end(snip, 7, "style")
-    assert fe is not None and snip[fe - 1] == ">" and snip[fe:] == "z", fe   # 落最后一个 > 之后
-    # </ſtyle> 非 ASCII 折叠不认（ſ≠s）→ style 吃 EOF → 内层 script 被吞＝0 段（M2 .lower()→1→红）
+    assert fe is not None, fe
+    _fs, fe_end = fe
+    assert snip[fe_end - 1] == ">" and snip[fe_end:] == "z", fe
+
+
+def test_r35_nonascii_end_tag():
+    """R35-3⑪（R36 裁甲抽独立）：</ſtyle> 非 ASCII 折叠不认（ſ≠s）→style 吃 EOF→内层 script 被吞＝0 段。
+    M2 _ascii_lower 回 .casefold()（ſ→s）→1 段→红（.lower() 不折 ſ 无牙，R36-3③ 更正）。"""
     assert _scan_scripts('<style>x</ſtyle><script>1</script>') == []
+
+
+def test_r35_script_end_attr_quote():
+    """R35-3⑫（R36 裁甲抽独立）：</script x=">"> 结束标签属性含 > 仍闭合，body 不含结束标签→1 段 body a。"""
     r4 = _scan_scripts('<script>a</script x=">">b')
-    assert len(r4) == 1 and r4[0][1] == "a", r4   # 结束标签属性含 > 仍闭合，body 不含结束标签
+    assert len(r4) == 1 and r4[0][1] == "a", r4
+
+
+# R36-3①：必红载体提升为模块级常量，元守卫钉条数（删一行→元守卫红，堵「删载体全量照绿」）
+_HID = "<script>function validate(d){return[];}</script>"
+CARRIERS_RED = (
+    "<title>x</title foo>" + _HID,
+    "<title>x</title/>" + _HID,
+    '<style>x{content:"<title>"}</style>' + _HID,
+    '<textarea"x">' + _HID + '</textarea"x">',
+    "<!-->" + _HID,
+    '<script foo=a"b>' + _HID + '</script >',
+    "<!-- x --!>" + _HID,
+    '<textarea<x>' + _HID + '</textarea<x>',
+    '</div x="><plaintext>">' + _HID,
+    '<style>x</style x="><plaintext>">' + _HID,   # R35_A：style 收尾引号内 > 提前收→假 plaintext
+    "<svg><title>" + _HID + "</title></svg>",   # R36 svg_title：foreign 内 title 非 rawtext，script 执行
+    "<svg><style>x" + _HID + "</style></svg>",   # R36 svg_style
+    "<svg><textarea>" + _HID + "</textarea></svg>",   # R36 svg_textarea
+)
 
 
 def test_r32_carriers_red():
@@ -1450,20 +1514,8 @@ def test_r32_carriers_red():
     R35_A style 结束标签引号内 > 提前收尾→假 plaintext 吞 hid（_find_end 属性感知收口）；
     R35_B 经典段收尾改 </script x="><plaintext>"> 再注 hid（挡「body 相等」也被骗，见循环后）。"""
     import pytest
-    hid = "<script>function validate(d){return[];}</script>"
-    carriers = (
-        "<title>x</title foo>" + hid,
-        "<title>x</title/>" + hid,
-        '<style>x{content:"<title>"}</style>' + hid,
-        '<textarea"x">' + hid + '</textarea"x">',
-        "<!-->" + hid,
-        '<script foo=a"b>' + hid + '</script >',
-        "<!-- x --!>" + hid,
-        '<textarea<x>' + hid + '</textarea<x>',
-        '</div x="><plaintext>">' + hid,
-        '<style>x</style x="><plaintext>">' + hid,   # R35_A：style 收尾引号内 > 提前收→假 plaintext
-    )
-    for c in carriers:
+    hid = _HID
+    for c in CARRIERS_RED:   # R36-3①：模块级常量（13 条），元守卫钉条数
         page = HTML.replace("</body>", c + "\n</body>")
         assert len(_scan_scripts(page)) == 3, c
         with pytest.raises(AssertionError):
@@ -1493,6 +1545,9 @@ def test_r32_carriers_green():
         "<!-- x -- >" + hid,
         "<plaintext>" + hid,
         "<plaintext></plaintext>" + hid,
+        "<math><mtext><title>" + hid + "</title></mtext></math>",   # R36 集成点恢复 HTML：title 仍 RCDATA
+        "<svg><foreignObject><title>" + hid + "</title></foreignObject></svg>",   # R36 集成点
+        "<svg></svg><title>" + hid + "</title>",   # R36 </svg> 后顶层 title（出栈回 html）
     )
     for c in carriers:
         page = HTML.replace("</body>", c + "\n</body>")
@@ -1511,9 +1566,11 @@ def test_scan_scripts_template_logged():
     assert len(_scan_scripts(page)) == 3
 
 
-# R33-7／R34-5／R35-4：Chromium 实测表（2026-11-30，`document.scripts.length`，每片段单独一页
-# `<body>片段</body>`，head 无脚本）。这 21 条（18＋s21/s22＋s23）的期望值与浏览器逐条一致；template／svg 两条
-# 口径不同，见 §9 登账，不入表。改分词器任何一条行为，这张表先红。
+# R33-7／R34-5／R35-4／R36-2：Chromium 实测表（2026-11-30，每片段单独一页 <body>片段</body>，
+# head 无脚本）。这 29 条（18＋s21/s22/s23＋R36 foreign 六行 s24–s29＋⑪⑫ s30/s31）期望值与浏览器逐条一致。
+# 量法：早期用 document.scripts.length；foreign 内容（s24–s29）改用「会执行的段数」（执行标记量）——
+# foreign 里 script 会执行但不进 document.scripts（<svg><script> 保守多计，见 §9）。template 惰性误红登账不入表。
+# 改分词器任何一条行为，这张表先红。
 _CHROMIUM_VERIFIED = (
     ("s01_unquoted_quote", '<script foo=a"b>window.__s=1;</script>', 1),
     ("s02_comment_space", '<!-- x -- ><script>window.__s=2;</script>', 0),
@@ -1536,18 +1593,27 @@ _CHROMIUM_VERIFIED = (
     ("s21_tagname_lt", '<textarea<x><script>window.__s=21;</script></textarea>', 1),
     ("s22_endtag_attr_quote", '</div x="><plaintext>"><script>window.__s=22;</script>', 1),
     ("s23_style_end_attr_quote", '<style>x</style x="><plaintext>"><script>window.__s=23;</script>', 1),
+    ("s24_svg_title", '<svg><title><script>window.__s=24;</script></title></svg>', 1),
+    ("s25_svg_style", '<svg><style>x<script>window.__s=25;</script></style></svg>', 1),
+    ("s26_svg_textarea", '<svg><textarea><script>window.__s=26;</script></textarea></svg>', 1),
+    ("s27_math_mtext_title", '<math><mtext><title><script>window.__s=27;</script></title></mtext></math>', 0),
+    ("s28_svg_foreignobject_title", '<svg><foreignObject><title><script>window.__s=28;</script></title></foreignObject></svg>', 0),
+    ("s29_svg_desc_title", '<svg><desc><title><script>window.__s=29;</script></title></desc></svg>', 0),
+    ("s30_style_end_nonascii", '<style>x</ſtyle><script>window.__s=30;</script>', 0),
+    ("s31_script_end_attr_quote", '<script>window.__a=1;</script x=">"><script>window.__s=31;</script>', 2),
 )
 
 
 def test_scan_scripts_matches_chromium():
-    """R33-7 差分表：21 条片段的分段数必须等于 Chromium 实测值（表头注释写了量法）。
-    任一条不齐即红——它挡的是「分词器越改越像自己、不像浏览器」。"""
+    """R33-7 差分表：29 条片段的分段数必须等于 Chromium 实测值（表头注释写了量法）。
+    foreign 内容（s24–s29）期望值用「会执行的段数」（执行标记量），不用 document.scripts——
+    foreign 里的 script 会执行但不进表。任一条不齐即红——挡「分词器越改越像自己、不像浏览器」。"""
     for name, snip, expect in _CHROMIUM_VERIFIED:
         got = len(_scan_scripts("<body>" + snip + "</body>"))
         assert got == expect, (name, expect, got)
 
 
-# R33：浏览器语义分词器直测白名单（删任一函数→元守卫红；条数钉死 6）
+# R33：浏览器语义分词器直测白名单（删任一函数→元守卫红；条数钉死 10，R36 裁甲 +test_r35_* 四条）
 _R32_TESTS = (
     "test_exec_script_code_without_parser",
     "test_scan_scripts_properties",
@@ -1555,6 +1621,10 @@ _R32_TESTS = (
     "test_r32_carriers_green",
     "test_scan_scripts_template_logged",
     "test_scan_scripts_matches_chromium",
+    "test_r35_style_end_attr_quote",
+    "test_r35_find_end_lands_after_gt",
+    "test_r35_nonascii_end_tag",
+    "test_r35_script_end_attr_quote",
 )
 
 
@@ -1706,20 +1776,23 @@ def test_r26_no_false_positives(monkeypatch):
 
 def test_scanner_targets_meta_guard():
     """R23-3 元守卫：载体/靶条数与 OPS 钉死——删任一载体或靶（或删循环）→本用例红，
-    堵『删载体/删循环全量照绿』。条数＝CARRIERS 7／EATEN 9／KEPT 13（R26-2 +UNCLOSED_MULTI_SRC／R26-7 +UNCLOSED_LATER_SLASH）／OPS 六起点。"""
+    堵『删载体/删循环全量照绿』。条数＝CARRIERS 7／EATEN 9／KEPT 13（R26-2 +UNCLOSED_MULTI_SRC／R26-7 +UNCLOSED_LATER_SLASH）／OPS 六起点。
+    R36-3① 加钉 CARRIERS_RED 13／_CHROMIUM_VERIFIED 29／_R32_TESTS 10（删载体行/差分行/直测函数→红）。"""
     assert len(CARRIERS) == 7, len(CARRIERS)
     assert len(EATEN) == 9, len(EATEN)
     assert len(KEPT) == 13, len(KEPT)
+    assert len(CARRIERS_RED) == 13, len(CARRIERS_RED)   # R36-3①：必红载体钉条数（删一行→红）
+    assert len(_CHROMIUM_VERIFIED) == 29, len(_CHROMIUM_VERIFIED)   # R36-3①：差分表钉条数
     assert OPS == "-*%~^><", OPS
     assert len(MUTATION_CASES) == 56, len(MUTATION_CASES)
     assert len(FALSE_POSITIVE_GOODS) == 24, len(FALSE_POSITIVE_GOODS)
     # R28-补四：身份断言——用例名无重复／必绿无重复（堵同名载体或重复样本凑数）
     assert len({c[0] for c in MUTATION_CASES}) == len(MUTATION_CASES)
     assert len(set(FALSE_POSITIVE_GOODS)) == len(FALSE_POSITIVE_GOODS)
-    # R32：浏览器语义分词器直测白名单——条数钉死 6＋每条函数真存在（删任一→红）
+    # R32：浏览器语义分词器直测白名单——条数钉死 10（R36 裁甲 +test_r35_* 四）＋每条函数真存在（删任一→红）
     import sys
     mod = sys.modules[__name__]
-    assert len(_R32_TESTS) == 6, len(_R32_TESTS)
+    assert len(_R32_TESTS) == 10, len(_R32_TESTS)
     for nm in _R32_TESTS:
         assert callable(getattr(mod, nm, None)), nm
     # R35-5 卫生：tests 目录源码不许有裸控制符（\t\n\r 除外；chr(11) 等须用文字描述）
