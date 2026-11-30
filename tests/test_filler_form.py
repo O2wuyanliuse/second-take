@@ -776,43 +776,105 @@ GLOBAL_BANNED = (
 )
 
 
-# R32：权威＝浏览器 tokenizer（回答「浏览器会不会执行第二段脚本」），不再借 html.parser
-# 当判据（R31「对齐 parser endtagfind」口径作废——借来的近似与浏览器不一致就在「浏览器
-# 执行、我们不数」方向放人过去，PoC-A/B/D 三处假绿）。OPEN 标签名后须紧跟 [\s/>] 边界
-# （<textarea"x"> 不算容器）；_end(name) 闭合标签同样要边界（</title foo> 浏览器闭合、
-# </ script> 不闭合 script）；RAWTEXT 九元素整段跳（内容只看不数）；注释 <!-->/<!---> 立即
-# 结束，否则 COMMENT_END（-->/--!>/-- >）最早命中否则 EOF。纯串分词先于 parser，与
-# gh-118350 补丁号无关（test_exec_script_code_without_parser 钉）。
-OPEN = re.compile(r"""<([A-Za-z][-.A-Za-z0-9:_]*)(?=[\s/>])((?:"[^"]*"|'[^']*'|[^>"'])*)>""")
+# R33：权威＝浏览器 tokenizer（回答「浏览器会不会执行第二段脚本」）。R32 的 OPEN 单条正则
+# 把未加引号属性值里的 " 当标签结束 ⇒ <script foo=a"b> 整条漏掉（假绿，审码 R-1 阻断）；
+# COMMENT_END 的 --\s> 与 plaintext 可闭合是 R32 裁错的假规则（审码 R-2，Chromium 实测）。
+# R33 起始标签改逐字符状态机 _read_tag（unquoted 值以空白或 > 结束、值里 " ' < 照吞）；
+# 注释结束只认 --> 与 --!>（_comment_end）；plaintext 之后到 EOF 全是文本（break）。
+# _end(name) 闭合标签须 [\s/>] 边界（</title foo> 闭合、</ script> 不闭合 script）。
+# 纯串分词先于 parser，与 gh-118350 补丁号无关（test_exec_script_code_without_parser 钉）。
+_WS = " \t\n\r\f"
+RAWTEXT = ("style", "title", "textarea", "xmp", "iframe", "noembed", "noframes", "noscript")
 
 
 def _end(name):
     return re.compile(r"(?is)</" + name + r"(?=[\s/>])[^>]*>")
 
 
-RAWTEXT = ("style", "title", "textarea", "xmp", "iframe", "noembed", "noframes", "noscript", "plaintext")
-COMMENT_END = re.compile(r"(?s)--!?>|--\s>")
-_ATTR = re.compile(r"""([^\s/>=]+)(?:\s*=\s*("[^"]*"|'[^']*'|[^\s>]+))?""")
+def _read_tag(html, lt):
+    """按 HTML 规范读一个起始标签（不做实体解码，值只用来判 type/id/src）。
+    unquoted 值以空白或 > 结束，值里的 " ' < = 是 parse error 但照吞（<script foo=a"b> 是
+    真脚本，Chromium 实测执行）；名字后不跟空白/> 的（<textarea"x">）不算容器。找不到
+    结束 > 返回 None（当普通文本跳过）。"""
+    n = len(html)
+    i = lt + 1
+    if i >= n or not (html[i].isalpha() or html[i] == "_"):
+        return None
+    j = i
+    while j < n and html[j] not in _WS + "/<>":
+        j += 1
+    name = html[i:j].lower()
+    attrs = {}
+    while j < n:
+        while j < n and html[j] in _WS:
+            j += 1
+        if j >= n:
+            return None
+        if html[j] == ">":
+            return name, attrs, j + 1
+        if html[j] == "/":
+            j += 1
+            continue
+        k = j
+        while k < n and html[k] not in _WS + "/>=":
+            k += 1
+        aname = html[j:k].lower()
+        j = k
+        while j < n and html[j] in _WS:
+            j += 1
+        val = ""
+        if j < n and html[j] == "=":
+            j += 1
+            while j < n and html[j] in _WS:
+                j += 1
+            if j < n and html[j] in "\"'":
+                q = html[j]
+                k = html.find(q, j + 1)
+                if k < 0:
+                    return None
+                val = html[j + 1:k]
+                j = k + 1
+            else:
+                k = j
+                while k < n and html[k] not in _WS + ">":
+                    k += 1
+                val = html[j:k]
+                j = k
+        if aname and aname not in attrs:
+            attrs[aname] = val
+    return None
+
+
+def _comment_end(html, start):
+    """注释结束只认 --> 与 --!>（规范）；-- > 不闭合（Chromium 实测）。找不到返回 len。"""
+    i1 = html.find("-->", start)
+    i2 = html.find("--!>", start)
+    cands = [x for x in ((i1, 3), (i2, 4)) if x[0] >= 0]
+    if not cands:
+        return len(html)
+    pos, ln = min(cands)
+    return pos + ln
 
 
 def _scan_scripts(html):
-    """浏览器语义分词：返回 [(start_tag, body), …]，只收会执行的 script。script 体到
-    _end("script")（含 </script foo> 这种带属性闭合）之前，找不到到 EOF；RAWTEXT 元素整段
-    跳到自己的 _end(name)（plaintext 无闭合⇒吞到 EOF）；注释/bogus/结束标签/其他标签跳过。"""
+    """浏览器语义分词：返回 [(attrs, body), …]，只收会执行的 script。起始标签走 _read_tag
+    （规范状态机）；script 体到 _end("script")；RAWTEXT 八元素整段跳自己的 _end(name)；
+    plaintext 之后到 EOF 全是文本（_end 不存在）；注释 <!--> / <!---> 立即闭合，其余吃到
+    _comment_end；<! / <? / </ 跳 >；其他标签跳过。"""
     found = []
     i, n = 0, len(html)
     while i < n:
         lt = html.find("<", i)
         if lt < 0:
             break
+        if html.startswith("<!-->", lt):
+            i = lt + 5
+            continue
+        if html.startswith("<!--->", lt):
+            i = lt + 6
+            continue
         if html.startswith("<!--", lt):
-            if html.startswith("<!-->", lt):
-                i = lt + 5
-            elif html.startswith("<!--->", lt):
-                i = lt + 6
-            else:
-                m = COMMENT_END.search(html, lt + 4)
-                i = m.end() if m else n
+            i = _comment_end(html, lt + 4)
             continue
         if html.startswith("<!", lt) or html.startswith("<?", lt):
             gt = html.find(">", lt)
@@ -822,62 +884,38 @@ def _scan_scripts(html):
             gt = html.find(">", lt)
             i = gt + 1 if gt >= 0 else n
             continue
-        m = OPEN.match(html, lt)
-        if not m:
+        t = _read_tag(html, lt)
+        if not t:
             i = lt + 1
             continue
-        name = m.group(1).lower()
+        name, attrs, end = t
         if name == "script":
-            start_tag = html[lt:m.end()]
-            j = _end("script").search(html, m.end())
-            body = html[m.end():(j.start() if j else n)]
-            found.append((start_tag, body))
+            j = _end("script").search(html, end)
+            found.append((attrs, html[end:(j.start() if j else n)]))
             i = j.end() if j else n
             continue
+        if name == "plaintext":
+            break
         if name in RAWTEXT:
-            j = _end(name).search(html, m.end())
+            j = _end(name).search(html, end)
             i = j.end() if j else n
             continue
-        i = m.end()
+        i = end
     return found
 
 
-def _tag_attrs(start_tag):
-    """从 start_tag 串解析属性 dict（同名先者胜＝浏览器）；布尔属性值空串。供 R24-1 形状钉。"""
-    inner = start_tag[1:-1]
-    if inner.endswith("/"):
-        inner = inner[:-1]
-    tm = re.match(r"[A-Za-z][-.A-Za-z0-9:_]*", inner)
-    rest = inner[tm.end():] if tm else inner
-    attrs = {}
-    for am in _ATTR.finditer(rest):
-        key = am.group(1).lower()
-        if key in attrs:
-            continue
-        val = am.group(2)
-        if val is None:
-            attrs[key] = ""
-        else:
-            if len(val) >= 2 and val[0] in ("\"", "'") and val[-1] == val[0]:
-                val = val[1:-1]
-            attrs[key] = val
-    return attrs
-
-
 def _exec_script_code(html):
-    """R32：权威＝浏览器 tokenizer（回答「浏览器会不会执行第二段」），不再借 html.parser。
-    _scan_scripts 按浏览器语义收会执行的 script（RAWTEXT 九元素整段跳、注释按 --!>/-- >/-->
-    闭合、标签名后须 [\\s/>] 边界、</script foo> 能闭合、</ script> 不闭合）；断言恰
-    len(SCRIPT_SHAPE)==2 段，两段 start_tag 解析属性（同名先者胜＝浏览器）后按 R24-1 形状钉：
-    第 1 段 JSON 岛（type 恰 application/json、id 恰 filler-rules、无 src），第 2 段经典
-    （无 type、无 src）。返回第 2 段 body。判据不随 CPython 补丁号变（without_parser 用例钉）。
-    template 惰性误红登账 §9；双转义态/eval 拼串不建模。"""
+    """R33：权威＝浏览器 tokenizer（回答「浏览器会不会执行第二段」），不再借 html.parser。
+    _scan_scripts 按浏览器语义收会执行的 script（起始标签状态机 _read_tag、RAWTEXT 八元素
+    整段跳、plaintext 到 EOF、注释只认 -->/--!>、</script foo> 能闭合、</ script> 不闭合）；
+    断言恰 len(SCRIPT_SHAPE)==2 段，两段 attrs（_read_tag 已解析，同名先者胜＝浏览器）按
+    R24-1 形状钉：第 1 段 JSON 岛（type 恰 application/json、id 恰 filler-rules、无 src），
+    第 2 段经典（无 type、无 src）。返回第 2 段 body。判据不随 CPython 补丁号变
+    （without_parser 用例钉）。template 惰性误红登账 §9；script-data-escaped/CDATA/svg 不建模。"""
     found = _scan_scripts(html)
     assert len(found) == len(SCRIPT_SHAPE), (
         "本页只许两段 script（json 岛＋无 type 经典），实得 %d 段；越界即红" % len(found))
-    island_tag, classic_tag = found[0][0], found[1][0]
-    island = _tag_attrs(island_tag)
-    classic = _tag_attrs(classic_tag)
+    island, classic = found[0][0], found[1][0]   # 已是 attrs dict
     assert island.get("type") == "application/json", "第 1 段须 type 恰为 application/json"
     assert island.get("id") == "filler-rules", "第 1 段须 id 恰为 filler-rules"
     assert "src" not in island, "JSON 岛不许 src"
@@ -1316,7 +1354,9 @@ def test_exec_script_code_without_parser(monkeypatch):
 def test_scan_scripts_properties():
     """R32-6 四性质直测：①clean 页恰 2 段且第 2 段 body 与 _exec_script_code 逐字同；
     ②plaintext 之后整段不吃（<plaintext><title>＋隐藏→2 段，浏览器把其后全当文本）；
-    ③noscript＋隐藏→3 段；④</script foo> 能闭合（<script>a</script foo>b→body==a）。"""
+    ③noscript＋隐藏→3 段；④</script foo> 能闭合（<script>a</script foo>b→body==a）。
+    R33 追加四直测：⑤unquoted 属性值含引号 <script foo=a"b>x</script>→1 段 body x；
+    ⑥</script > 带空格闭合→1 段 body x；⑦<textarea"x"> 引号断名→0 段；⑧纯文本→0 段。"""
     hid = "<script>function validate(d){return[];}</script>"
     fnd = _scan_scripts(HTML)
     assert len(fnd) == 2, len(fnd)
@@ -1325,12 +1365,22 @@ def test_scan_scripts_properties():
     assert len(_scan_scripts(HTML.replace("</body>", "<noscript><title></noscript>" + hid + "\n</body>"))) == 3
     pf = _scan_scripts("<script>a</script foo>b")
     assert len(pf) == 1 and pf[0][1] == "a", pf
+    # R33 追加四直测（unquoted 引号照吞／带空格闭合／引号断名／纯文本收口）
+    q1 = _scan_scripts('<script foo=a"b>x</script>')
+    assert len(q1) == 1 and q1[0][1] == "x", q1
+    assert q1[0][0].get("foo") == 'a"b', q1   # R-1 机制钉：unquoted 值照吞引号（审码 1734 建议）
+    q2 = _scan_scripts('<script foo=a"b>x</script >')
+    assert len(q2) == 1 and q2[0][1] == "x", q2
+    assert _scan_scripts('<textarea"x">a</textarea"x">') == []
+    plain = re.sub(r"(?is)<script\b[^>]*>.*?</script\s*>", "", HTML)
+    assert _scan_scripts(plain) == []
 
 
 def test_r32_carriers_red():
     """R32-5 必红载体（浏览器会执行隐藏段→3 段，_exec_script_code 抛）：A </title foo>／
-    A2 </title/>／B style RAWTEXT／D <textarea"x"> 标签名吃引号成未知元素／C2 <!-- x -- >
-    注释在 -- > 闭合直接跟隐藏段／I <!--> 立即闭合。PoC-A/B/D 是 R31 引入的假绿回归。"""
+    A2 </title/>／B style RAWTEXT／D <textarea"x"> 标签名吃引号成未知元素／I <!--> 立即闭合。
+    R33：删 C2 <!-- x -- >（浏览器不闭合注释＝实绿，移必绿）；加 R1 <script foo=a"b> 未加引号
+    属性值带引号＝真脚本（Chromium 执行）／<!-- x --!>（--!> 闭合）。PoC-A/B/D 是 R31 假绿回归。"""
     import pytest
     hid = "<script>function validate(d){return[];}</script>"
     carriers = (
@@ -1338,8 +1388,9 @@ def test_r32_carriers_red():
         "<title>x</title/>" + hid,
         '<style>x{content:"<title>"}</style>' + hid,
         '<textarea"x">' + hid + '</textarea"x">',
-        "<!-- x -- >" + hid,
         "<!-->" + hid,
+        '<script foo=a"b>' + hid + '</script >',
+        "<!-- x --!>" + hid,
     )
     for c in carriers:
         page = HTML.replace("</body>", c + "\n</body>")
@@ -1350,8 +1401,10 @@ def test_r32_carriers_red():
 
 def test_r32_carriers_green():
     """R32-5 必绿载体（浏览器不执行隐藏段→2 段、body 与 clean 逐字同）：C <!-- x -- >
-    闭合后 textarea 吞掉／<title><script>…</script></title>／<textarea>…</textarea>／
-    </ script><textarea>隐藏</textarea>（</ script> 浏览器不闭合 script）。"""
+    注释不闭合吃到 EOF／<title><script>…</script></title>／<textarea>…</textarea>／
+    </ script><textarea>隐藏</textarea>（</ script> 浏览器不闭合 script）。
+    R33 加：<!-- x -- >＋隐藏（注释未闭合到 EOF）／<plaintext>＋隐藏／<plaintext></plaintext>＋隐藏
+    （plaintext 到 EOF 全文本，</plaintext> 不闭合）。"""
     clean = _exec_script_code(HTML)
     hid = "<script>function validate(d){return[];}</script>"
     carriers = (
@@ -1359,6 +1412,9 @@ def test_r32_carriers_green():
         "<title>" + hid + "</title>",
         "<textarea>" + hid + "</textarea>",
         "</ script><textarea>" + hid + "</textarea>",
+        "<!-- x -- >" + hid,
+        "<plaintext>" + hid,
+        "<plaintext></plaintext>" + hid,
     )
     for c in carriers:
         page = HTML.replace("</body>", c + "\n</body>")
@@ -1377,13 +1433,47 @@ def test_scan_scripts_template_logged():
     assert len(_scan_scripts(page)) == 3
 
 
-# R32：浏览器语义分词器直测白名单（删任一函数→元守卫红；条数钉死 5）
+# R33-7：Chromium 实测表（2026-11-30，`document.scripts.length`，每片段单独一页
+# `<body>片段</body>`，head 无脚本）。这 18 条的期望值与浏览器逐条一致；template／svg 两条
+# 口径不同，见 §9 登账，不入表。改分词器任何一条行为，这张表先红。
+_CHROMIUM_VERIFIED = (
+    ("s01_unquoted_quote", '<script foo=a"b>window.__s=1;</script>', 1),
+    ("s02_comment_space", '<!-- x -- ><script>window.__s=2;</script>', 0),
+    ("s03_plaintext_closed", '<plaintext></plaintext><script>window.__s=3;</script>', 0),
+    ("s04_comment_ok", '<!-- x --><script>window.__s=4;</script>', 1),
+    ("s05_bogus", '<!--><script>window.__s=5;</script>', 1),
+    ("s06_title", '<title><script>window.__s=6;</script></title>', 0),
+    ("s07_style", '<style><script>window.__s=7;</script></style>', 0),
+    ("s08_textarea", '<textarea><script>window.__s=8;</script></textarea>', 0),
+    ("s09_end_tag_space", '</ title><script>window.__s=9;</script>', 1),
+    ("s10_end_tag_attr", '<script>window.__a=1;</script foo><script>window.__s=10;</script>', 2),
+    ("s11_end_space_inside", '<script>window.__a=1;</ script>window.__b=1;</script><script>window.__s=11;</script>', 2),
+    ("s12_noscript", '<noscript><script>window.__s=12;</script></noscript>', 0),
+    ("s14_xmp", '<xmp><script>window.__s=14;</script></xmp>', 0),
+    ("s15_iframe", '<iframe><script>window.__s=15;</script></iframe>', 0),
+    ("s17_close_space", '<script>window.__s=17;</script >', 1),
+    ("s18_upper", '<SCRIPT>window.__s=18;</SCRIPT>', 1),
+    ("s19_selfclose", '<script/>window.__s=19;</script>', 1),
+    ("s20_attr_gt", '<script data-x="a>b">window.__s=20;</script>', 1),
+)
+
+
+def test_scan_scripts_matches_chromium():
+    """R33-7 差分表：18 条片段的分段数必须等于 Chromium 实测值（表头注释写了量法）。
+    任一条不齐即红——它挡的是「分词器越改越像自己、不像浏览器」。"""
+    for name, snip, expect in _CHROMIUM_VERIFIED:
+        got = len(_scan_scripts("<body>" + snip + "</body>"))
+        assert got == expect, (name, expect, got)
+
+
+# R33：浏览器语义分词器直测白名单（删任一函数→元守卫红；条数钉死 6）
 _R32_TESTS = (
     "test_exec_script_code_without_parser",
     "test_scan_scripts_properties",
     "test_r32_carriers_red",
     "test_r32_carriers_green",
     "test_scan_scripts_template_logged",
+    "test_scan_scripts_matches_chromium",
 )
 
 
@@ -1545,10 +1635,10 @@ def test_scanner_targets_meta_guard():
     # R28-补四：身份断言——用例名无重复／必绿无重复（堵同名载体或重复样本凑数）
     assert len({c[0] for c in MUTATION_CASES}) == len(MUTATION_CASES)
     assert len(set(FALSE_POSITIVE_GOODS)) == len(FALSE_POSITIVE_GOODS)
-    # R32：浏览器语义分词器直测白名单——条数钉死 5＋每条函数真存在（删任一→红）
+    # R32：浏览器语义分词器直测白名单——条数钉死 6＋每条函数真存在（删任一→红）
     import sys
     mod = sys.modules[__name__]
-    assert len(_R32_TESTS) == 5, len(_R32_TESTS)
+    assert len(_R32_TESTS) == 6, len(_R32_TESTS)
     for nm in _R32_TESTS:
         assert callable(getattr(mod, nm, None)), nm
 
