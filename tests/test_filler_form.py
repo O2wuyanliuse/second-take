@@ -781,27 +781,34 @@ GLOBAL_BANNED = (
 # COMMENT_END 的 --\s> 与 plaintext 可闭合是 R32 裁错的假规则（审码 R-2，Chromium 实测）。
 # R33 起始标签改逐字符状态机 _read_tag（unquoted 值以空白或 > 结束、值里 " ' < 照吞）；
 # 注释结束只认 --> 与 --!>（_comment_end）；plaintext 之后到 EOF 全是文本（break）。
-# _end(name) 闭合标签须 [\s/>] 边界（</title foo> 闭合、</ script> 不闭合 script）。
+# _end(name) 闭合标签须 ASCII 空白 [ \t\n\r\f/>] 边界（R34-3：与 _WS 同族；\s 含 \v 比浏览器宽）。
 # 纯串分词先于 parser，与 gh-118350 补丁号无关（test_exec_script_code_without_parser 钉）。
+# R34（最后一条）：名集去 <（< 是 anything-else 追加进名字，<textarea<x> 非容器）＋首字符 ASCII a-z；
+# </ 分支改属性感知（_read_tag end=True，引号内 > 不算标签结束，</div x="><plaintext>"> 不冒假 plaintext）；
+# _end 换 ASCII 空白与 _WS 同族；同名属性先者胜补直测（R34-4）。
 _WS = " \t\n\r\f"
 RAWTEXT = ("style", "title", "textarea", "xmp", "iframe", "noembed", "noframes", "noscript")
 
 
 def _end(name):
-    return re.compile(r"(?is)</" + name + r"(?=[\s/>])[^>]*>")
+    return re.compile(r"(?is)</" + name + r"(?=[ \t\n\r\f/>])[^>]*>")
 
 
-def _read_tag(html, lt):
-    """按 HTML 规范读一个起始标签（不做实体解码，值只用来判 type/id/src）。
-    unquoted 值以空白或 > 结束，值里的 " ' < = 是 parse error 但照吞（<script foo=a"b> 是
-    真脚本，Chromium 实测执行）；名字后不跟空白/> 的（<textarea"x">）不算容器。找不到
-    结束 > 返回 None（当普通文本跳过）。"""
+def _read_tag(html, lt, end=False):
+    """按 HTML 规范读一个标签（不做实体解码，值只用来判 type/id/src）。end=True 读结束标签
+    （先吃可选 /，名字/属性/> 规则与开标签同），返回 (name, attrs, end_pos, is_end)。
+    名字遇空白／/／> 才断（< 是 anything-else 追加进名字，R34-1：<textarea<x> 名 textarea<x
+    非容器）；首字符须 ASCII a-z（<_x> 不算标签）。unquoted 值以空白或 > 结束，值里的 " ' < =
+    是 parse error 但照吞（<script foo=a"b> 是真脚本，Chromium 执行）；名字后不跟空白/> 的
+    （<textarea"x">）不算容器。同名属性先者胜（＝浏览器）。找不到结束 > 返回 None（当文本跳过）。"""
     n = len(html)
     i = lt + 1
-    if i >= n or not (html[i].isalpha() or html[i] == "_"):
+    if end and i < n and html[i] == "/":
+        i += 1
+    if i >= n or not ("a" <= html[i].lower() <= "z"):
         return None
     j = i
-    while j < n and html[j] not in _WS + "/<>":
+    while j < n and html[j] not in _WS + "/>":
         j += 1
     name = html[i:j].lower()
     attrs = {}
@@ -811,7 +818,7 @@ def _read_tag(html, lt):
         if j >= n:
             return None
         if html[j] == ">":
-            return name, attrs, j + 1
+            return name, attrs, j + 1, end
         if html[j] == "/":
             j += 1
             continue
@@ -881,14 +888,18 @@ def _scan_scripts(html):
             i = gt + 1 if gt >= 0 else n
             continue
         if html.startswith("</", lt):
-            gt = html.find(">", lt)
-            i = gt + 1 if gt >= 0 else n
+            t = _read_tag(html, lt, end=True)
+            if t:
+                i = t[2]
+            else:
+                gt = html.find(">", lt)
+                i = gt + 1 if gt >= 0 else n
             continue
         t = _read_tag(html, lt)
         if not t:
             i = lt + 1
             continue
-        name, attrs, end = t
+        name, attrs, end, _is_end = t
         if name == "script":
             j = _end("script").search(html, end)
             found.append((attrs, html[end:(j.start() if j else n)]))
@@ -1371,16 +1382,28 @@ def test_scan_scripts_properties():
     assert q1[0][0].get("foo") == 'a"b', q1   # R-1 机制钉：unquoted 值照吞引号（审码 1734 建议）
     q2 = _scan_scripts('<script foo=a"b>x</script >')
     assert len(q2) == 1 and q2[0][1] == "x", q2
+    # ⑦ 引号断名（R34-8 降级）：牙在 carriers_red D，本条两边都 []，只钉 body 不变
     assert _scan_scripts('<textarea"x">a</textarea"x">') == []
+    # ⑧ 装饰靶（R34-8）：去 script 后纯文本恒 []，无独立牙，别当牙记账
     plain = re.sub(r"(?is)<script\b[^>]*>.*?</script\s*>", "", HTML)
     assert _scan_scripts(plain) == []
+    # R34-4 先者胜直测（钉 _read_tag 返回值本身，S23/S24 对照；M3 后者胜→红）
+    assert _read_tag('<script type="a" type="b">', 0)[1]["type"] == "a"
+    assert _read_tag('<script id="x" id="y">', 0)[1]["id"] == "x"
+    # R34-3 ASCII 空白直测：</script> 不闭合（ 非 ASCII 空白）→body 到 EOF（M4 _end 回 \s→红）
+    vt = chr(11)   #  垂直制表符
+    qv = _scan_scripts('<script a>1</script' + vt + '>2')
+    assert len(qv) == 1 and qv[0][1] == '1</script' + vt + '>2', qv
 
 
 def test_r32_carriers_red():
     """R32-5 必红载体（浏览器会执行隐藏段→3 段，_exec_script_code 抛）：A </title foo>／
     A2 </title/>／B style RAWTEXT／D <textarea"x"> 标签名吃引号成未知元素／I <!--> 立即闭合。
     R33：删 C2 <!-- x -- >（浏览器不闭合注释＝实绿，移必绿）；加 R1 <script foo=a"b> 未加引号
-    属性值带引号＝真脚本（Chromium 执行）／<!-- x --!>（--!> 闭合）。PoC-A/B/D 是 R31 假绿回归。"""
+    属性值带引号＝真脚本（Chromium 执行）／<!-- x --!>（--!> 闭合）。PoC-A/B/D 是 R31 假绿回归。
+    R34-7 R1 叙述更正：外层 <script foo=a"b> 被认出＝3 段，但其 body 是内层那段文本，浏览器
+    执行它＝SyntaxError，validate 没有被覆盖——本条牙是「标签有没有被认出」，真覆盖形态见下
+    R34-6 第二条。R34-6 加 <textarea<x>（名集去 <）／</div x="><plaintext>">（</ 属性感知）两条。"""
     import pytest
     hid = "<script>function validate(d){return[];}</script>"
     carriers = (
@@ -1391,6 +1414,8 @@ def test_r32_carriers_red():
         "<!-->" + hid,
         '<script foo=a"b>' + hid + '</script >',
         "<!-- x --!>" + hid,
+        '<textarea<x>' + hid + '</textarea<x>',
+        '</div x="><plaintext>">' + hid,
     )
     for c in carriers:
         page = HTML.replace("</body>", c + "\n</body>")
@@ -1433,8 +1458,8 @@ def test_scan_scripts_template_logged():
     assert len(_scan_scripts(page)) == 3
 
 
-# R33-7：Chromium 实测表（2026-11-30，`document.scripts.length`，每片段单独一页
-# `<body>片段</body>`，head 无脚本）。这 18 条的期望值与浏览器逐条一致；template／svg 两条
+# R33-7／R34-5：Chromium 实测表（2026-11-30，`document.scripts.length`，每片段单独一页
+# `<body>片段</body>`，head 无脚本）。这 20 条（18＋s21/s22）的期望值与浏览器逐条一致；template／svg 两条
 # 口径不同，见 §9 登账，不入表。改分词器任何一条行为，这张表先红。
 _CHROMIUM_VERIFIED = (
     ("s01_unquoted_quote", '<script foo=a"b>window.__s=1;</script>', 1),
@@ -1455,6 +1480,8 @@ _CHROMIUM_VERIFIED = (
     ("s18_upper", '<SCRIPT>window.__s=18;</SCRIPT>', 1),
     ("s19_selfclose", '<script/>window.__s=19;</script>', 1),
     ("s20_attr_gt", '<script data-x="a>b">window.__s=20;</script>', 1),
+    ("s21_tagname_lt", '<textarea<x><script>window.__s=21;</script></textarea>', 1),
+    ("s22_endtag_attr_quote", '</div x="><plaintext>"><script>window.__s=22;</script>', 1),
 )
 
 
