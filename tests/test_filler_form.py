@@ -773,17 +773,29 @@ GLOBAL_BANNED = (
 )
 
 
+_RAWTEXT_TAGS = ("title", "textarea")
+
+
+def _strip_rawtext(html):
+    """title/textarea 内容是 raw text（HTML 规范）；CPython 3.11.14+／3.12.12+
+    （gh-118350）已按此解析，旧版仍把里面的 <script> 当节点。先剥内容整段，
+    让两版解析器看到的输入完全一样——判定不跟补丁号走。"""
+    for tag in _RAWTEXT_TAGS:
+        html = re.sub(r"(?is)<%s\b[^>]*>.*?</%s\s*>" % (tag, tag), "", html)
+    return html
+
+
 def _exec_script_code(html):
     """R24-1：结构钉死，不在 Python 复刻浏览器 MIME 语义（essence／空 type／重复属性
     先者胜／别名 MIME／惰性容器都是无底洞）。_DOM(html) 现建现喂（载体变异 monkeypatch
-    HTML 须反映），find_all 取全部 script 节点（template/noscript/textarea/title 里的也算越界·R25-5③），
+    HTML 须反映），find_all 取全部 script 节点（template／noscript 里的计入·已知误红见 §9；title／textarea 内容是 raw text，先剥内容再解析·R29），
     断言恰好 len(SCRIPT_SHAPE)==2 个：第 1 个必须 JSON 岛（type 恰 application/json、
     id 恰 filler-rules、无 src），第 2 个必须经典脚本（不许有 type 属性、不许 src）。
     经典段根本不许写 type，故 type 带参／空 type／重复属性／别名全不需判。返回第 2 段
     文本，针1/2/3/守卫/single_source/HOT 照旧读它；岛文本另走 RULES 取数检查。
     变异 B/C/D/E（追加任何第三段／惰性容器内 script）→ 段数≠2 红；json 作第二段→顺序错红。"""
     dom = _DOM()
-    dom.feed(html)
+    dom.feed(_strip_rawtext(html))
     dom.close()
     scripts = find_all(dom, "script")
     assert len(scripts) == len(SCRIPT_SHAPE), (
@@ -1207,11 +1219,38 @@ def test_exec_script_shape_rejects(monkeypatch):
     monkeypatch.setattr(mod, "HTML", mutated)
     with pytest.raises(AssertionError):
         mod._exec_script_code(mod.HTML)
-    # R26-4④：title 内 script 也被 find_all 计入→段数≠2 红（惰性容器清单含 title·R25-5③）
-    mutated = base_html.replace("</body>", '<title><script>' + _NEGRE_SHELL + '</script></title>\n</body>')
-    monkeypatch.setattr(mod, "HTML", mutated)
-    with pytest.raises(AssertionError):
-        mod._exec_script_code(mod.HTML)
+    # R29：title／textarea 内容是 raw text（HTML 规范），先剥再解析——内层 script 不计入段数，
+    # 返回值与干净页逐字相同（gh-118350 后两版解析器一致，判定不跟补丁号走）。两容器各一条。
+    clean = mod._exec_script_code(base_html)
+    for container in ("title", "textarea"):
+        mutated = base_html.replace(
+            "</body>",
+            "<" + container + "><script>" + _NEGRE_SHELL + "</script></" + container + ">\n</body>")
+        monkeypatch.setattr(mod, "HTML", mutated)
+        assert mod._exec_script_code(mod.HTML) == clean, container
+
+
+def test_strip_rawtext_removes_container_content():
+    """R29 直测①：title／textarea 整段剥（含标签与内容），外层文本仍在；内层 script 不在结果里。"""
+    assert _strip_rawtext("a<title>t</title>b") == "ab"
+    assert _strip_rawtext("a<textarea>t</textarea>b") == "ab"
+    assert "<script>" not in _strip_rawtext("<title><script>x</script></title>")
+    assert "<script>" not in _strip_rawtext("<textarea><script>x</script></textarea>")
+
+
+def test_strip_rawtext_handles_attrs():
+    """R29 直测②：带引号属性的容器开标签也被整段剥掉（[^>]* 吃掉属性到第一个 >）。"""
+    assert _strip_rawtext('<textarea id="x" rows="2"></textarea>') == ""
+    assert _strip_rawtext('a<textarea id="x" rows="2">t</textarea>b') == "ab"
+    assert _strip_rawtext('<title lang="en">t</title>') == ""
+
+
+def test_strip_rawtext_passthrough():
+    """R29 直测③：不含 title／textarea 的普通 HTML 原样返回（不误剥 script／div／p）。"""
+    s = "<div><script>x</script></div>"
+    assert _strip_rawtext(s) == s
+    s2 = "<p>hello</p>"
+    assert _strip_rawtext(s2) == s2
 
 
 def test_r24_mutations_rejected(monkeypatch):
