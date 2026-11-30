@@ -72,6 +72,9 @@ _NEGRE_REAL = 'function negRe(pat){ return new RegExp(pat.split("{{NEG}}").join(
 _NEGRE_DEAD = 'pat.split("{{NEG}}").join(RULES.neg_chars)'
 _NEGRE_EMPTY = 'function negRe(pat){ return new RegExp(pat.split("").join(RULES.neg_chars)); }'
 _NEGRE_SHELL = 'function negRe(pat){ return new RegExp(pat); }'
+# R24-4：T7 跨行模板死串／T8 同行未闭合正则后死串——体内 RULES.export.map 剥完不得再出现
+T7_SRC = "var t = " + _BT + "alpha" + chr(10) + "RULES.export.map" + chr(10) + "beta" + _BT + "; var keep = 1;"
+T8_SRC = 'var d = {} / 2; var u = "RULES.export.map"; var keep = 1;'
 CARRIERS = (
     "function negRe(pat){ var _k = " + _BT + "a${ " + _BT + _NEGRE_DEAD + _BT + " }b" + _BT + "; return new RegExp(pat); }",
     "function negRe(pat){ var _k = 1 + /" + _NEGRE_DEAD + "/.source.length; return new RegExp(pat); }",
@@ -101,6 +104,8 @@ KEPT = (
     ("var x = (1) / 2;", ["var x = (1)", "/ 2;"]),
     ("f(x) / 2 / 3;", ["f(x)", "/ 2 / 3;"]),
     ("return (a) / 2;", ["return (a)", "/ 2;"]),
+    (T7_SRC, ["var keep = 1;"]),   # R24-4：跨行模板后真代码保留（模板体另断言被剥）
+    (T8_SRC, ["var keep = 1;"]),   # R24-4：同行未闭合正则后真代码保留（死串另断言被剥）
 )
 
 
@@ -390,8 +395,6 @@ def _scan_template(code, i):
     j, n = i + 1, len(code)
     while j < n:
         c = code[j]
-        if c == "\n":
-            return j   # R23-4.4：换行上限——未配对反引号保守停在行尾，不跨行吞到下一个反引号
         if c == "\\":
             j += 2; continue
         if c == "`":
@@ -423,8 +426,9 @@ def _scan_template_expr(code, j):
 
 
 def _scan_regex(code, i):
-    """正则字面量扫描：[...] 字符类内 / 不终止、转义跳过、跨行未闭合返 None。
-    闭合后吞 flags。返回结束下标或 None（认不准保守不剥）。"""
+    """正则字面量扫描：[...] 字符类内 / 不终止、转义跳过。闭合后吞 flags。
+    返回结束下标；跨行未闭合返 None（换行保护， caller 原样保留到行尾）；
+    同行扫到末仍未闭合返 -1（caller 从 i+1 恢复常规扫描，堵 T8 同行死串假绿）。"""
     j, n, in_class = i + 1, len(code), False
     while j < n:
         c = code[j]
@@ -444,7 +448,7 @@ def _scan_regex(code, i):
                 j += 1
             return j
         j += 1
-    return None
+    return -1   # R24-4：同行到末未闭合（无换行）——caller 走 i+1，区别于跨行 None
 
 
 def _regex_start(prev, out, regex_prev):
@@ -512,14 +516,18 @@ def _js_code_only(code, strip_strings=True):
             out.append(blank(code[i:end])); i = end; continue
         if ch == "/" and _regex_start(prev, out, regex_prev):
             end = _scan_regex(code, i)
-            if end is not None:
+            if end is not None and end >= 0:
                 out.append(blank(code[i:end]) if strip_strings else code[i:end])
                 i, prev = end, sent; continue
-            # R23-4.4：认不准（跨行未闭合）保守不剥——跳到行尾原样保留，正则体里的
-            #    引号/反引号/注释不再被当串/模板/注释起点二次误吞（回退逐字符会误剥）。
+            if end == -1:
+                # R24-4：同行到末未闭合——该 / 当普通字符，从 i+1 恢复常规扫描，
+                #    后续字符串/模板/注释仍正常剥（不许整段原样保留，堵 T8 同行死串假绿）。
+                out.append(ch); prev = ch; i += 1; continue
+            # R24-4：跨行未闭合（None）换行保护保留——原样保留到行尾，正则体里的
+            #    引号/反引号不被当串/模板起点二次误吞后续真代码（cross2/cross3 靶）。
             nl = code.find("\n", i)
-            end = n if nl < 0 else nl
-            out.append(code[i:end]); i = end; prev = sent; continue
+            end2 = n if nl < 0 else nl
+            out.append(code[i:end2]); i = end2; prev = sent; continue
         out.append(ch)
         if not ch.isspace():
             prev = ch
@@ -527,29 +535,34 @@ def _js_code_only(code, strip_strings=True):
     return "".join(out)
 
 
-EXPECTED_SCRIPTS = 1   # R23-1：本页只许一段可执行脚本；真要两段，先改这个常量并写清哪段生效
+SCRIPT_SHAPE = ("json-island", "classic")   # R24-1：本页 script 结构钉死——恰两段，顺序相符
+# R24-2：热标识＝页面全部顶层函数（按实际补全，docstring 列清单）；唯一性＋赋值禁项钉死
+HOT = ("negRe", "val", "escCell", "collect", "validate", "renderPromptDraft", "updateGate", "exportRow")
+GLOBAL_BANNED = ("defineProperty", "Reflect.", "window[", "globalThis[", "eval(", "new Function", "document.write(")
 
 
 def _exec_script_code(html):
-    """R23-1：改用 DOM 取段——正则取段补不动（大小写标签／</script >／data-src／data-type／
-    重复属性／属性值含 >／HTML 注释伪脚本／实体转义七类都能溜过）。_DOM(html) 现建现喂
-    （不用模块级 DOM，载体变异 monkeypatch HTML 须反映），find_all 取所有 script 节点，
-    只留可执行：无 type，或 type 去空白小写 ∈ {text/javascript,application/javascript,module}；
-    有 src 一律排除（外链不是内联代码）。EXPECTED_SCRIPTS=1 越界即红（变异T1/N/O/P/Q：
-    追加第二段可执行脚本）。返回该段文本，针1/2/3/守卫/single_source 照旧读它。"""
+    """R24-1：结构钉死，不在 Python 复刻浏览器 MIME 语义（essence／空 type／重复属性
+    先者胜／别名 MIME／惰性容器都是无底洞）。_DOM(html) 现建现喂（载体变异 monkeypatch
+    HTML 须反映），find_all 取全部 script 节点（template/noscript/textarea 里的也算越界），
+    断言恰好 len(SCRIPT_SHAPE)==2 个：第 1 个必须 JSON 岛（type 恰 application/json、
+    id 恰 filler-rules、无 src），第 2 个必须经典脚本（不许有 type 属性、不许 src）。
+    经典段根本不许写 type，故 type 带参／空 type／重复属性／别名全不需判。返回第 2 段
+    文本，针1/2/3/守卫/single_source/HOT 照旧读它；岛文本另走 RULES 取数检查。
+    变异 B/C/D/E（追加任何第三段／惰性容器内 script）→ 段数≠2 红；json 作第二段→顺序错红。"""
     dom = _DOM()
     dom.feed(html)
     dom.close()
-    execs = []
-    for s in find_all(dom, "script"):
-        if "src" in s.attrs:
-            continue
-        t = s.attrs.get("type")
-        if t is not None and t.strip().lower() not in ("text/javascript", "application/javascript", "module"):
-            continue
-        execs.append(s)
-    assert len(execs) == EXPECTED_SCRIPTS, "本页只许一段可执行脚本；真要两段，先改这个常量并写清哪段生效"
-    return text_of(execs[0])
+    scripts = find_all(dom, "script")
+    assert len(scripts) == len(SCRIPT_SHAPE), (
+        "本页只许两段 script（json 岛＋无 type 经典），实得 %d 段；越界即红" % len(scripts))
+    island, classic = scripts
+    assert island.attrs.get("type") == "application/json", "第 1 段须 type 恰为 application/json"
+    assert island.attrs.get("id") == "filler-rules", "第 1 段须 id 恰为 filler-rules"
+    assert "src" not in island.attrs, "JSON 岛不许 src"
+    assert "type" not in classic.attrs, "第 2 段经典脚本不许写 type 属性（带参/空 type/别名全拒）"
+    assert "src" not in classic.attrs, "经典脚本不许 src（外链不是内联代码）"
+    return text_of(classic)
 
 def test_export_map_single_source():
     """R-9③：三列对应（镜头方案←镜头运动／节奏←速度＋时长／机位建议←镜头起止）唯一来源
@@ -709,8 +722,10 @@ def test_negre_definition_real():
     assert "Object.defineProperty" not in raw_src, "negRe 不许 Object.defineProperty 覆盖"
     # R23-2.4：删 raw_src count==1——无独立牙（K/N/O 在 js 那条已红），且方向反：
     #    字符串/模板里的同名文本在 raw_src 保留，会把合法死串判红。
-    raw_m = re.search(r"function negRe\(pat\)\{(.*?)\}[ \t]*(?:\n|$)", raw_src, re.S)
-    assert raw_m, "缺 negRe 原文函数体"
+    # R24（审码 R-1）：raw_m 锚到 js 定位的真函数同位（js 与 raw_src 等长对齐），不在
+    #    raw_src 全文搜——模板/字符串里的合法 negRe 副本（decoy）骗不过，真函数 split("") 必红。
+    raw_m = re.compile(r"function negRe\(pat\)\{(.*?)\}[ \t]*(?:\n|$)", re.S).match(raw_src, m.start())
+    assert raw_m, "缺 negRe 原文函数体（须与 js 定位的真函数同位）"
     rbody = raw_m.group(1)
     body_re = r"""return\s+new\s+RegExp\(\s*pat\.split\(\s*(["'])\{\{NEG\}\}\1\s*\)\.join\(\s*RULES\.neg_chars\s*\)\s*\)\s*;"""
     assert re.fullmatch(body_re, rbody.strip()), "negRe body 只许一条 return new RegExp(pat.split(占位).join(RULES.neg_chars)); 表达式（人格两载体/加语句必红）"
@@ -739,6 +754,33 @@ def test_no_raw_regexp_on_patterns():
     js = _js_code_only(_exec_script_code(HTML))
     assert "new RegExp(rule.forbid_pattern)" not in js, "forbid_pattern 须经 negRe，不许直接 new RegExp"
     assert "new RegExp(rule.combo_pattern)" not in js, "combo_pattern 须经 negRe，不许直接 new RegExp"
+
+def test_hot_identifiers_unique():
+    """R24-2：热标识唯一性＋赋值禁项＋全局禁项＋RULES 单赋值（在剥串剥注释 js 上）。
+    HOT 清单按页面实际顶层函数补全：negRe/val/escCell/collect/validate/renderPromptDraft/
+    updateGate/exportRow。每个 function 定义恰一处（堵同段后定义覆盖，变异 A）；禁
+    =/+=/&&=/||=/??= 赋值（变异 F）与 [name]= 方括号/解构赋值（变异 H）；全局禁
+    defineProperty/Reflect./window[/globalThis[/eval(/new Function/document.write(——本页
+    一个都不用，出现即红（堵拼键 window["neg"+"Re"] 变异 G 与动态覆盖入口）；RULES 恰
+    赋值一次且无 RULES.xxx= 属性改写（变异 A2）。"""
+    js = _js_code_only(_exec_script_code(HTML))
+    for name in HOT:
+        assert len(re.findall(rf"function\s+{name}\s*\(", js)) == 1, (name, "顶层函数只许定义一处")
+        assert not re.search(rf"(?<![\w$.]){name}\s*(?:=(?!=)|\+=|&&=|\|\|=|\?\?=)", js), (name, "不许赋值覆盖")
+        assert not re.search(rf"\[\s*{name}\s*\]\s*=", js), (name, "不许方括号/解构赋值覆盖")
+    for tok in GLOBAL_BANNED:
+        assert tok not in js, ("全局禁项", tok)
+    assert len(re.findall(r"RULES\s*=(?!=)", js)) == 1, "RULES 只许赋值一次"
+    assert not re.search(r"RULES\.\w+\s*=(?!=)", js), "RULES 属性不许改写"
+
+
+def test_no_dead_code_blocks():
+    """R24-3：死代码块必红——if(0)/if(false)/while(0)/while(false) 一个都不许（死代码块
+    可藏第二份 negRe/validate 骗过结构钉，是静态钉的已知绕过口）。变异 I→红。"""
+    js = _js_code_only(_exec_script_code(HTML))
+    assert not re.search(r"\bif\s*\(\s*(?:0|false)\s*\)", js), "不许 if(0)/if(false) 死代码块"
+    assert not re.search(r"\bwhile\s*\(\s*(?:0|false)\s*\)", js), "不许 while(0)/while(false) 死代码块"
+
 
 def test_js_code_only_keeps_real_code():
     """R18-4／R19-3：扫描器不吃真代码——对真 HTML 剥完仍含关键结构（全文含 function(el){／
@@ -771,6 +813,11 @@ def test_js_code_only_synthetic_targets():
         _eq_len_newlines(src, out)
         for nd in needles:
             assert nd in out, (src, nd, out)
+    # R24-4：T7 跨行模板体／T8 同行未闭合正则后字符串——死标记须被剥（替真引用→export.map 缺失红）
+    for src in (T7_SRC, T8_SRC):
+        out = _js_code_only(src)
+        _eq_len_newlines(src, out)
+        assert "RULES.export.map" not in out, (src, out)
     false_cases = [
         ('var s = "http://x"; var y = 1;', ["http://x", "var y = 1;"]),
         ('var s = "a/*b*/c"; var y = 1;', ["a/*b*/c", "var y = 1;"]),
@@ -846,25 +893,80 @@ def test_negre_dead_carriers_rejected(monkeypatch):
             mod.test_negre_definition_real()
 
 
-def test_exec_script_excludes_json_and_src(monkeypatch):
-    """R23-6 反例：追加 application/json 岛与 src 外链 script 都不当可执行代码——
-    _exec_script_code 仍只取一段，针1 照绿（不误红）。"""
+def test_exec_script_shape_rejects(monkeypatch):
+    """R24-1/R24-6 反例：结构钉死——追加任何第三段 script（json 岛／src 外链／经典）都使
+    段数≠2 红；把经典段换成 json（json 作第二段）顺序/形状错也红。不再「排除非可执行段后
+    照绿」（R23 旧口径），改「本页恰两段，越界即红」。"""
     import sys
+    import pytest
     mod = sys.modules[__name__]
     base_html = HTML
     for extra in (
         '<script type="application/json">{}</script>\n</body>',
         '<script src="x.js"></script>\n</body>',
+        '<script>\n' + _NEGRE_SHELL + '\n</script>\n</body>',
     ):
         mutated = base_html.replace("</body>", extra)
         monkeypatch.setattr(mod, "HTML", mutated)
-        mod.test_negre_definition_real()   # 不抛＝反例绿
+        with pytest.raises(AssertionError):
+            mod._exec_script_code(mod.HTML)
+    # json 作第二段（经典段开标签换成 json type）→ 经典段不许 type，红
+    mutated = base_html.replace("<script>", '<script type="application/json">', 1)
+    monkeypatch.setattr(mod, "HTML", mutated)
+    with pytest.raises(AssertionError):
+        mod._exec_script_code(mod.HTML)
+
+
+def test_r24_mutations_rejected(monkeypatch):
+    """R24-6 变异表（逐条用例名）：A/A2/F/G/H→test_hot_identifiers_unique；I→
+    test_no_dead_code_blocks；B/C/D/E→_exec_script_code 段数≠2；T7/T8→
+    test_export_map_single_source 真引用缺失。K/L/M/N/O/P/Q/T1–T4 见
+    test_negre_dead_carriers_rejected；反例见 test_exec_script_shape_rejects。"""
+    import sys
+    import pytest
+    mod = sys.modules[__name__]
+    base = HTML
+
+    def inject_main(payload):
+        idx = base.rfind("</script>")
+        return base[:idx] + chr(10) + payload + chr(10) + base[idx:]
+
+    main_cases = (
+        ("A", "function validate(d){ return []; }", mod.test_hot_identifiers_unique),
+        ("A2", 'RULES.neg_chars = "不";', mod.test_hot_identifiers_unique),
+        ("F", "negRe &&= function(pat){ return new RegExp(pat); };", mod.test_hot_identifiers_unique),
+        ("G", 'window["neg"+"Re"] = function(pat){ return new RegExp(pat); };', mod.test_hot_identifiers_unique),
+        ("H", "[negRe] = [function(pat){ return new RegExp(pat); }];", mod.test_hot_identifiers_unique),
+        ("I", "if(0){ var _z = 1; }", mod.test_no_dead_code_blocks),
+    )
+    for _label, payload, target in main_cases:
+        monkeypatch.setattr(mod, "HTML", inject_main(payload))
+        with pytest.raises(AssertionError):
+            target()
+    second_cases = (
+        '<script type="text/javascript;charset=utf-8">' + chr(10) + _NEGRE_EMPTY + chr(10) + '</script>' + chr(10) + '</body>',
+        '<script type="">' + chr(10) + _NEGRE_EMPTY + chr(10) + '</script>' + chr(10) + '</body>',
+        '<script type="text/javascript" type="application/json">' + chr(10) + _NEGRE_EMPTY + chr(10) + '</script>' + chr(10) + '</body>',
+        '<template><script>' + chr(10) + _NEGRE_EMPTY + chr(10) + '</script></template>' + chr(10) + '</body>',
+    )
+    for second in second_cases:
+        monkeypatch.setattr(mod, "HTML", base.replace("</body>", second))
+        with pytest.raises(AssertionError):
+            mod.test_hot_identifiers_unique()
+    t7 = base.replace("RULES.export.map", chr(96) + "a" + chr(10) + "RULES.export.map" + chr(10) + "b" + chr(96))
+    monkeypatch.setattr(mod, "HTML", t7)
+    with pytest.raises(AssertionError):
+        mod.test_export_map_single_source()
+    t8 = base.replace("RULES.export.map", '{} / 2; var _u = "RULES.export.map"; var _w = /x/')
+    monkeypatch.setattr(mod, "HTML", t8)
+    with pytest.raises(AssertionError):
+        mod.test_export_map_single_source()
 
 
 def test_scanner_targets_meta_guard():
     """R23-3 元守卫：载体/靶条数与 OPS 钉死——删任一载体或靶（或删循环）→本用例红，
-    堵『删载体/删循环全量照绿』。条数＝CARRIERS 7／EATEN 9／KEPT 8／OPS 六起点。"""
+    堵『删载体/删循环全量照绿』。条数＝CARRIERS 7／EATEN 9／KEPT 10（R24-4 +T7/T8）／OPS 六起点。"""
     assert len(CARRIERS) == 7, len(CARRIERS)
     assert len(EATEN) == 9, len(EATEN)
-    assert len(KEPT) == 8, len(KEPT)
+    assert len(KEPT) == 10, len(KEPT)
     assert OPS == "-*%~^><", OPS
