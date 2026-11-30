@@ -476,19 +476,23 @@ def test_filler_chain_structural_closure():
 
 
 def test_negre_definition_real():
-    """R16-1 针1：negRe 定义体真含 RULES.neg_chars 与 split/join（不许空壳）。
-    变异 C（删 negRe 整行）→ 本针红。对剥注释后文本。"""
-    js = _strip_js_comments(re.search(r"<script>(.*?)</script>", HTML, re.S).group(1))
-    line = next((ln for ln in js.splitlines() if "function negRe(" in ln), None)
-    assert line is not None, "缺 negRe 定义（变异 C：删整行）"
-    assert "RULES.neg_chars" in line, "negRe 须从岛常量 neg_chars 取字集"
-    assert "split" in line and "join" in line, "negRe 须 split/join 解析 {{NEG}} 占位"
+    """R16-1 针1／R17-1/2：negRe 函数体真含 RULES.neg_chars 与 split/join（不许空壳）。
+    被检文本先剥注释再剥字符串字面量（_strip_js_strings，R13-5 已有，别新写）——空壳里塞
+    死串「RULES.neg_chars split join」骗不过；取函数体不按行 grep（单行才成立是绳套，
+    合法折行会误红）。变异 C（删 negRe 整行）／D（空壳＋死串）→ 本针红。"""
+    js = _strip_js_strings(_strip_js_comments(re.search(r"<script>(.*?)</script>", HTML, re.S).group(1)))
+    m = re.search(r"function negRe\(pat\)\{(.*?)\n?\}", js, re.S)
+    assert m, "缺 negRe 定义（变异 C：删整行）"
+    body = m.group(1)
+    assert "RULES.neg_chars" in body, "negRe 须从岛常量 neg_chars 取字集（变异 D：空壳死串）"
+    assert "split" in body and "join" in body, "negRe 须 split/join 解析 {{NEG}} 占位"
 
 
 def test_validate_nv_dispatch_order():
-    """R16-1 针2：validate 的 nv 循环依序 negRe(forbid_pattern)→else if(forbid)→negRe(combo)。
-    变异 B（else if 改 if）→ 本针红。对剥注释后文本。"""
-    js = _strip_js_comments(re.search(r"<script>(.*?)</script>", HTML, re.S).group(1))
+    """R16-1 针2／R17-3：validate 的 nv 循环依序 negRe(forbid_pattern)→else if(forbid)→negRe(combo)。
+    被检文本先剥注释再剥字符串字面量——三串写进死串骗不过（真 validate 里那三串不在字符串内，
+    位置关系不变）。变异 B（else if 改 if）／E（三串死串＋new RegExp(p)）→ 本针红。"""
+    js = _strip_js_strings(_strip_js_comments(re.search(r"<script>(.*?)</script>", HTML, re.S).group(1)))
     vbody = re.search(r"function validate\(d\)\{(.*?)\n\}", js, re.S).group(1)
     a = vbody.find("negRe(rule.forbid_pattern)")
     b = vbody.find("else if (rule.forbid)")
