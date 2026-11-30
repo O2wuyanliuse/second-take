@@ -80,6 +80,10 @@ UNCLOSED_SRC = 'var a = 1 + / 2; var u = "RULES.export.map"; var keep = 1;'
 # R26-2：多行未闭合靶——正则起点后换行才到下游死串。单行靶走同行末 -1 路径，钉不住
 #    「跨行换行保护改回 return None」变异；多行靶走换行路径，恢复保护（None 原样保留）会吞下游死串→红。
 UNCLOSED_MULTI_SRC = 'var a = 1 + / 2;' + chr(10) + 'var u = "RULES.export.map";' + chr(10) + 'var keep = 1;'
+# R26-7：跨行继续找斜杠支靶——正则起点后换行、下游真代码、再后面才有闭合斜杠。
+#    U2 变异（换行 return -1 改 j+=1;continue 跨行找闭合）会一路吃到第三行 / 把 var keep 吃掉→红；
+#    现实现（换行即 -1）保住它。UNCLOSED_MULTI_SRC 后两行无 / 分不开 U2，此靶专钉 U2。
+UNCLOSED_LATER_SLASH = 'var a = 1 + / 2;' + chr(10) + 'var keep = 1;' + chr(10) + 'var b = 4 / 2;'
 CARRIERS = (
     "function negRe(pat){ var _k = " + _BT + "a${ " + _BT + _NEGRE_DEAD + _BT + " }b" + _BT + "; return new RegExp(pat); }",
     "function negRe(pat){ var _k = 1 + /" + _NEGRE_DEAD + "/.source.length; return new RegExp(pat); }",
@@ -113,7 +117,12 @@ KEPT = (
     (T8_SRC, ["var keep = 1;"]),   # R24-4：同行未闭合正则后真代码保留（死串另断言被剥）
     (UNCLOSED_SRC, ["var keep = 1;"]),   # R25-3：未闭合正则 i+1 不吞段，下游真代码保留
     (UNCLOSED_MULTI_SRC, ["var keep = 1;"]),   # R26-2：多行未闭合靶（钉跨行换行保护变异）
+    (UNCLOSED_LATER_SLASH, ["var keep = 1;"]),   # R26-7：跨行继续找斜杠支靶（钉 U2 变异）
 )
+# R26-8：解构类覆盖「段内取标识符」——for 头段（FORP）／赋值左侧段（LHS），替 R26-1④ 单元素两条。
+#    命中段后取子串，若 \bH\b 出现判红；多元素数组/对象解构全覆盖（for({H} of)/for([a,H] of)/[a,H]=）。
+FORP = r"for\s*\(\s*[\{\[][^\n]*?\b(?:of|in)\b"
+LHS = r"(?:^|[\s(;{}\n])(\[[^\]\n]*\]|\{[^}\n]*\})\s*=(?!=)"
 
 
 def _walk(node):
@@ -804,29 +813,31 @@ def test_hot_names_not_rebound_anywhere():
     document.write(。人格预检当前经典段五类命中 0（js 与 raw_src 皆 0），不误红。变异 C1–C8 各翻红。
     方括号带引号形态（this["validate"]／Object["defineProperty"]）剥串后不可见，故 js 与
     raw_src（保留串）各查一遍——同 R23-2.3／R25-4 口径。R25-5.4 登账：HOT 含 val 且禁项
-    不区分作用域，形参同名赋值会误红＝已知误红面。"""
+    不区分作用域，形参同名赋值会误红＝已知误红面。R26-8：④改 FORP（for 头段）/LHS（赋值左侧段）
+    段内取标识符，多元素数组/对象解构全覆盖；R26-9：方括号字面量键含反引号（无插值模板＝字面量）。"""
     js = _js_code_only(_exec_script_code(HTML))
     raw_src = _js_code_only(_exec_script_code(HTML), strip_strings=False)
-    qs = "[" + chr(34) + chr(39) + "]"          # ["']
-    qso = "[" + chr(34) + chr(39) + "]?"        # ["']?
+    qs = "[" + chr(34) + chr(39) + chr(96) + "]"   # 双/单/反引号 R26-9：无插值模板＝字面量键也算
     pre = "(?:window|globalThis|this|document|self|top|parent)"
-    assign = r"(?:=(?!=)|\+=|&&=|\|\|=|\?\?=)"
     for H in HOT:
         pats = (
             # R26-1①/R26-6：点号加右词界（this.value/document.values 不误红，val 是 value 前缀）＋可选链 \??\.
             pre + r"\s*\??\.\s*" + H + r"(?![\w$])",
-            # R26-6：方括号容可选链前缀 this?.["validate"]；字面量键精确匹配（拼键/计算键登账不修）
+            # R26-6/R26-9：方括号容可选链前缀 this?.["validate"]；字面量键（双/单/反引号）精确匹配（拼键/变量下标登账不修）
             pre + r"\s*(?:\??\.)?\s*\[\s*" + qs + H + qs + r"\s*\](?![\w$])",
             r"for\s*\(\s*" + H + r"\s+(?:of|in)\b",
-            # R26-1.3：for 数组解构头 for([H] of/in …)（D1 必红）
-            r"for\s*\(\s*\[\s*" + H + r"\s*\]\s+(?:of|in)\b",
-            # R26-1④：解构/对象字面量且其后赋值（({H}=…)/({a,H}=…)），不再把逗号当边界（foo(a,H,b)/[a,H,b] 不误红）
-            r"\{\s*(?:[^{}]*,\s*)?" + H + r"\s*(?:\s*,\s*[^{}]*)?\}\s*=",
-            r"\[\s*" + qso + H + qso + r"\s*\]\s*" + assign,
         )
         for p in pats:
             assert not re.search(p, js), ("覆盖类语义禁项 js", H, p)
             assert not re.search(p, raw_src), ("覆盖类语义禁项 raw_src", H, p)
+        # R26-8：for 头段内取标识符（FORP）＋赋值左侧段内取标识符（LHS）——多元素数组/对象解构全覆盖，
+        #    替 R26-1④ 单元素两条（for([H] of)／{H}=／[H]=）。②for 裸名那条保留仍有效。
+        wb = r"\b" + H + r"\b"
+        for text in (js, raw_src):
+            for m in re.finditer(FORP, text):
+                assert not re.search(wb, m.group(0)), ("for 头解构覆盖", H, m.group(0))
+            for m in re.finditer(LHS, text):
+                assert not re.search(wb, m.group(1)), ("赋值左侧解构覆盖", H, m.group(1))
     for p in (
         # R26-6：点号入口容可选链 \??\.（Object?.assign / Object?.defineProperty / document?.write）
         r"Object\s*(?:\??\.\s*assign|\[\s*" + qs + "assign" + qs + r"\s*\])\s*\(",
@@ -1112,6 +1123,14 @@ def test_r26_mutations_rejected(monkeypatch):
         ("OC1", "Object?.assign(window,{negRe:function(pat){return new RegExp(pat);}});", ("test_hot_names_not_rebound_anywhere",)),
         ("OC2", "window?.validate=function(d){return[];};", ("test_hot_names_not_rebound_anywhere",)),
         ("OC3", 'this?.["validate"]=function(d){return[];};', ("test_hot_names_not_rebound_anywhere",)),
+        # R26-8：解构类多元素/对象解构（增补三）——FORP for 头段／LHS 赋值左侧段内取标识符
+        ("D3", "for({validate} of [{validate:function(d){return[];}}]){}", ("test_hot_names_not_rebound_anywhere",)),
+        ("D4", "for([window.a,validate] of [[1,function(d){return[];}]]){}", ("test_hot_names_not_rebound_anywhere",)),
+        ("D5", "[window.a,validate]=[1,function(d){return[];}];", ("test_hot_names_not_rebound_anywhere",)),
+        ("D6", "for({negRe} of [{negRe:function(pat){return new RegExp(pat);}}]){}", ("test_hot_names_not_rebound_anywhere",)),
+        # R26-9：反引号字面量下标（增补四）——无插值模板＝字面量键，raw_src 那遍逮住
+        ("BT1", "this[`validate`]=function(d){return[];};", ("test_hot_names_not_rebound_anywhere",)),
+        ("BT2", "this[`negRe`]=function(pat){return new RegExp(pat);};", ("test_hot_names_not_rebound_anywhere",)),
     )
     for name, carrier, catchers in cases:
         monkeypatch.setattr(mod, "HTML", base.replace(_NEGRE_REAL, _NEGRE_REAL + NL + carrier))
@@ -1134,6 +1153,9 @@ def test_r26_no_false_positives(monkeypatch):
         "foo(a, val, b);",
         "var fns = [escCell, val, x];",
         "var o = {a: 1, val: 2};",
+        # R26-9：变量下标仍属登账，不许误红（arr[i]/obj[k] 非全局前缀、非语句首解构赋值）
+        "var arr = []; var i = 0; arr[i] = 1;",
+        "var obj = {}; var k = 'x'; obj[k] = 1;",
     )
     for g in goods:
         monkeypatch.setattr(mod, "HTML", base.replace(_NEGRE_REAL, _NEGRE_REAL + NL + g))
@@ -1143,8 +1165,8 @@ def test_r26_no_false_positives(monkeypatch):
 
 def test_scanner_targets_meta_guard():
     """R23-3 元守卫：载体/靶条数与 OPS 钉死——删任一载体或靶（或删循环）→本用例红，
-    堵『删载体/删循环全量照绿』。条数＝CARRIERS 7／EATEN 9／KEPT 12（R26-2 +UNCLOSED_MULTI_SRC）／OPS 六起点。"""
+    堵『删载体/删循环全量照绿』。条数＝CARRIERS 7／EATEN 9／KEPT 13（R26-2 +UNCLOSED_MULTI_SRC／R26-7 +UNCLOSED_LATER_SLASH）／OPS 六起点。"""
     assert len(CARRIERS) == 7, len(CARRIERS)
     assert len(EATEN) == 9, len(EATEN)
-    assert len(KEPT) == 12, len(KEPT)
+    assert len(KEPT) == 13, len(KEPT)
     assert OPS == "-*%~^><", OPS
