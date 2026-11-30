@@ -119,10 +119,96 @@ KEPT = (
     (UNCLOSED_MULTI_SRC, ["var keep = 1;"]),   # R26-2：多行未闭合靶（钉跨行换行保护变异）
     (UNCLOSED_LATER_SLASH, ["var keep = 1;"]),   # R26-7：跨行继续找斜杠支靶（钉 U2 变异）
 )
-# R26-8：解构类覆盖「段内取标识符」——for 头段（FORP）／赋值左侧段（LHS），替 R26-1④ 单元素两条。
-#    命中段后取子串，若 \bH\b 出现判红；多元素数组/对象解构全覆盖（for({H} of)/for([a,H] of)/[a,H]=）。
-FORP = r"for\s*\(\s*[\{\[][^\n]*?\b(?:of|in)\b"
-LHS = r"(?:^|[\s(;{}\n])(\[[^\]\n]*\]|\{[^}\n]*\})\s*=(?!=)"
+# R26-10/11：解构类覆盖改「括号配对扫描」——取代 R26-8 FORP/LHS 正则段（正则只覆盖同一行扁平
+#    解构：[^\n] 跨行断、第一个 ] 嵌套早收、键名 of|in 提前截断，审码 1210 五载体假绿打回）。
+#    四函数 port 人格原型 _r26f_probe3.py（按原型对齐，别自己重推）：括号段按栈配对（串内括号不计），
+#    for 头含裸名支（跳可选 var/let/const），赋值左侧前置含逗号、尾部含复合赋值（P0 回退修真回归）。
+def _names_in_pattern(seg):
+    r"""段内标识符（美元词界 (?<![\w$])H(?![\w$])）命中 HOT 算覆盖；对象 H: 读属性
+    （冒号后非逗号/收尾）不算绑定——for({validate:v}) 是重命名读属性，必绿。"""
+    out = []
+    for h in HOT:
+        for m in re.finditer(r"(?<![\w$])" + re.escape(h) + r"(?![\w$])", seg):
+            j = m.end()
+            while j < len(seg) and seg[j] in " \t":
+                j += 1
+            if j < len(seg) and seg[j] == ":":
+                k = j + 1
+                while k < len(seg) and seg[k] in " \t":
+                    k += 1
+                if k < len(seg) and seg[k] not in ",})]":
+                    continue
+            out.append(h)
+            break
+    return out
+
+
+def _bracket_segment(text, start):
+    """从 start（[/{/(）按栈扫三种括号，深度回 0 返 (段内文本, 段后下标)；未闭合 (None,None)。
+    串/模板内括号不计深度（引号态跳过，反斜杠转义跳两字符）。嵌套/跨行全覆盖。"""
+    depth, j, q = 0, start, None
+    while j < len(text):
+        c = text[j]
+        if q:
+            if c == "\\":
+                j += 2
+                continue
+            if c == q:
+                q = None
+            j += 1
+            continue
+        if c in "\"'" + chr(96):
+            q = c
+        elif c in "[{(":
+            depth += 1
+        elif c in "]})":
+            depth -= 1
+            if depth == 0:
+                return text[start + 1:j], j + 1
+        j += 1
+    return None, None
+
+
+def _for_head_body(code):
+    """每个 for( 跳空白＋可选 var/let/const：段首 [/{ 取括号段；否则裸名标识符紧跟 of|in
+    （人格 1215③：for(var validate of) 裸名支，否则漏）。经典 for(var i=0;…) 不匹配 of|in 不算。"""
+    res = []
+    for m in re.finditer(r"for\s*\(", code):
+        i = m.end()
+        while i < len(code) and code[i] in " \t\r\n":
+            i += 1
+        for kw in ("var", "let", "const"):
+            if code.startswith(kw, i):
+                i += len(kw)
+                while i < len(code) and code[i] in " \t\r\n":
+                    i += 1
+                break
+        if i < len(code) and code[i] in "[{":
+            seg, _end = _bracket_segment(code, i)
+            if seg is not None:
+                res.append(seg)
+        else:
+            m2 = re.match(r"([A-Za-z_$][\w$]*)\s*(?:of|in)\b", code[i:])
+            if m2:
+                res.append(m2.group(1))
+    return res
+
+
+def _assign_lhs_body(code):
+    """行首/;/{}/()/换行/逗号后 [/{ 取括号段，段后跟赋值符（= += -= &&= ||= ??=，P0）才算
+    解构赋值。逗号前缀（人格 1215②：0,[validate]=[fn]）与复合赋值（[validate]&&=）全覆盖。"""
+    res = []
+    for m in re.finditer(r"(?:^|[;{}\n(),])\s*([\{\[])", code):
+        i = m.start(1)
+        seg, end = _bracket_segment(code, i)
+        if seg is None:
+            continue
+        j = end
+        while j < len(code) and code[j] in " \t\r\n":
+            j += 1
+        if re.match(r"(?:=(?!=)|\+=|-=|&&=|\|\|=|\?\?=)", code[j:]):
+            res.append(seg)
+    return res
 
 
 def _walk(node):
@@ -813,8 +899,10 @@ def test_hot_names_not_rebound_anywhere():
     document.write(。人格预检当前经典段五类命中 0（js 与 raw_src 皆 0），不误红。变异 C1–C8 各翻红。
     方括号带引号形态（this["validate"]／Object["defineProperty"]）剥串后不可见，故 js 与
     raw_src（保留串）各查一遍——同 R23-2.3／R25-4 口径。R25-5.4 登账：HOT 含 val 且禁项
-    不区分作用域，形参同名赋值会误红＝已知误红面。R26-8：④改 FORP（for 头段）/LHS（赋值左侧段）
-    段内取标识符，多元素数组/对象解构全覆盖；R26-9：方括号字面量键含反引号（无插值模板＝字面量）。"""
+    不区分作用域，形参同名赋值会误红＝已知误红面。R26-10/11：解构类覆盖改括号配对扫描
+    （_for_head_body/_assign_lhs_body 取段＋_names_in_pattern 段内取标识符，美元词界＋对象 H: 读属性
+    跳过），跨行/嵌套/键名 of|in 简写/逗号前缀/复合赋值全覆盖，替 R26-8 FORP/LHS 正则段（审码 1210
+    五载体假绿打回）；R26-9：方括号字面量键含反引号（无插值模板＝字面量）。"""
     js = _js_code_only(_exec_script_code(HTML))
     raw_src = _js_code_only(_exec_script_code(HTML), strip_strings=False)
     qs = "[" + chr(34) + chr(39) + chr(96) + "]"   # 双/单/反引号 R26-9：无插值模板＝字面量键也算
@@ -825,19 +913,16 @@ def test_hot_names_not_rebound_anywhere():
             pre + r"\s*\??\.\s*" + H + r"(?![\w$])",
             # R26-6/R26-9：方括号容可选链前缀 this?.["validate"]；字面量键（双/单/反引号）精确匹配（拼键/变量下标登账不修）
             pre + r"\s*(?:\??\.)?\s*\[\s*" + qs + H + qs + r"\s*\](?![\w$])",
-            r"for\s*\(\s*" + H + r"\s+(?:of|in)\b",
-        )
+        )   # 裸名 for(H of/in) 与 for(var H of) 由 _for_head_body 裸名支覆盖（人格 1215③）
         for p in pats:
             assert not re.search(p, js), ("覆盖类语义禁项 js", H, p)
             assert not re.search(p, raw_src), ("覆盖类语义禁项 raw_src", H, p)
-        # R26-8：for 头段内取标识符（FORP）＋赋值左侧段内取标识符（LHS）——多元素数组/对象解构全覆盖，
-        #    替 R26-1④ 单元素两条（for([H] of)／{H}=／[H]=）。②for 裸名那条保留仍有效。
-        wb = r"\b" + H + r"\b"
+        # R26-10/11：解构类覆盖改括号配对扫描——_for_head_body（for 头段，含裸名支）＋
+        #    _assign_lhs_body（赋值左侧段，含逗号前缀/复合赋值）取段，_names_in_pattern 段内取标识符
+        #    （美元词界＋对象 H: 读属性跳过）。跨行/嵌套/键名 of|in 简写全覆盖，替 R26-8 FORP/LHS 正则段。
         for text in (js, raw_src):
-            for m in re.finditer(FORP, text):
-                assert not re.search(wb, m.group(0)), ("for 头解构覆盖", H, m.group(0))
-            for m in re.finditer(LHS, text):
-                assert not re.search(wb, m.group(1)), ("赋值左侧解构覆盖", H, m.group(1))
+            for seg in _for_head_body(text) + _assign_lhs_body(text):
+                assert H not in _names_in_pattern(seg), ("解构覆盖", H, seg)
     for p in (
         # R26-6：点号入口容可选链 \??\.（Object?.assign / Object?.defineProperty / document?.write）
         r"Object\s*(?:\??\.\s*assign|\[\s*" + qs + "assign" + qs + r"\s*\])\s*\(",
@@ -1131,6 +1216,22 @@ def test_r26_mutations_rejected(monkeypatch):
         # R26-9：反引号字面量下标（增补四）——无插值模板＝字面量键，raw_src 那遍逮住
         ("BT1", "this[`validate`]=function(d){return[];};", ("test_hot_names_not_rebound_anywhere",)),
         ("BT2", "this[`negRe`]=function(pat){return new RegExp(pat);};", ("test_hot_names_not_rebound_anywhere",)),
+        # R26-10/11：括号配对扫描必红（增补五 P0 复合赋值＋增补六五类＋人格 1215③裸名＋审码 1216 真覆盖样本）
+        ("X1", "for([window.a," + NL + "validate] of [[1,function(d){return[];}]]){}", ("test_hot_names_not_rebound_anywhere",)),
+        ("X2", "[window.a," + NL + "validate]=[1,function(d){return[];}];", ("test_hot_names_not_rebound_anywhere",)),
+        ("X3", "for([[window.a],validate] of [[[1],function(d){return[];}]]){}", ("test_hot_names_not_rebound_anywhere",)),
+        ("X4", "({a:{b:window.x},validate}=obj);", ("test_hot_names_not_rebound_anywhere",)),
+        ("X5", "for({of,validate} of [{}]){}", ("test_hot_names_not_rebound_anywhere",)),
+        ("X6", "for({in,validate} of [{}]){}", ("test_hot_names_not_rebound_anywhere",)),
+        ("X7", "for({in:validate} of [{in:1}]){}", ("test_hot_names_not_rebound_anywhere",)),
+        ("X8", "for({of:validate} of [{}]){}", ("test_hot_names_not_rebound_anywhere",)),
+        ("X9", "for(var validate of [function(d){return[];}]){}", ("test_hot_names_not_rebound_anywhere",)),
+        ("X10", "for(let validate of [function(d){return[];}]){}", ("test_hot_names_not_rebound_anywhere",)),
+        ("X11", "0,[validate]=[function(d){return[];}];", ("test_hot_names_not_rebound_anywhere",)),
+        ("X12", "[validate]&&=[function(d){return[];}];", ("test_hot_names_not_rebound_anywhere",)),
+        ("X13", "[negRe]&&=[function(pat){return new RegExp(pat);}];", ("test_hot_names_not_rebound_anywhere",)),
+        ("X14", "[window.a,validate]||=[1,function(d){return[];}];", ("test_hot_names_not_rebound_anywhere",)),
+        ("X15", "({validate=function(d){return[];}}=obj);", ("test_hot_names_not_rebound_anywhere",)),
     )
     for name, carrier, catchers in cases:
         monkeypatch.setattr(mod, "HTML", base.replace(_NEGRE_REAL, _NEGRE_REAL + NL + carrier))
@@ -1156,6 +1257,12 @@ def test_r26_no_false_positives(monkeypatch):
         # R26-9：变量下标仍属登账，不许误红（arr[i]/obj[k] 非全局前缀、非语句首解构赋值）
         "var arr = []; var i = 0; arr[i] = 1;",
         "var obj = {}; var k = 'x'; obj[k] = 1;",
+        # R26-10/11：括号配对扫描必绿（重命名读属性 H:v／美元词界 $val·val$x／非 HOT 裸名／经典 for）
+        "for({validate: v} of arr){}",
+        "({validate: v} = obj);",
+        "for(var v of arr){ if (a < 1) b = c; }",
+        "for([$val] of arr){}",
+        "for([val$x] of arr){}",
     )
     for g in goods:
         monkeypatch.setattr(mod, "HTML", base.replace(_NEGRE_REAL, _NEGRE_REAL + NL + g))
@@ -1170,3 +1277,11 @@ def test_scanner_targets_meta_guard():
     assert len(EATEN) == 9, len(EATEN)
     assert len(KEPT) == 13, len(KEPT)
     assert OPS == "-*%~^><", OPS
+
+
+def test_destructure_scanner_positive_control():
+    """R26-10 P4：正控——扫描器对已知必红段必须真检出 validate，堵 finditer 空循环恒真
+    （不依赖 HTML 注入，直接喂段）。删任一检测式（_for_head_body/_assign_lhs_body/_names_in_pattern）→本用例红。"""
+    assert any("validate" in _names_in_pattern(s) for s in _for_head_body("for({validate} of x)"))
+    assert any("validate" in _names_in_pattern(s) for s in _assign_lhs_body(chr(10) + "[window.a,validate]=[1,f]"))
+    assert any("validate" in _names_in_pattern(s) for s in _assign_lhs_body("({a,validate}=obj)"))
