@@ -119,6 +119,83 @@ KEPT = (
     (UNCLOSED_MULTI_SRC, ["var keep = 1;"]),   # R26-2：多行未闭合靶（钉跨行换行保护变异）
     (UNCLOSED_LATER_SLASH, ["var keep = 1;"]),   # R26-7：跨行继续找斜杠支靶（钉 U2 变异）
 )
+# R27：变异必红载体／误红必绿例提模块级常量＋元守卫钉条数（静默删用例即红，堵删载体全量照绿）
+MUTATION_CASES = (
+    ("D1", "for([validate] of [[function(d){return[];}]]){}", ("test_hot_names_not_rebound_anywhere",)),
+    ("D2", "({a,validate}=obj);", ("test_hot_names_not_rebound_anywhere",)),
+    ("OC1", "Object?.assign(window,{negRe:function(pat){return new RegExp(pat);}});", ("test_hot_names_not_rebound_anywhere",)),
+    ("OC2", "window?.validate=function(d){return[];};", ("test_hot_names_not_rebound_anywhere",)),
+    ("OC3", 'this?.["validate"]=function(d){return[];};', ("test_hot_names_not_rebound_anywhere",)),
+    # R26-8：解构类多元素/对象解构（增补三）——for 头段／赋值左侧段内取标识符（旧正则取段，R26-11 改括号配对扫描）
+    ("D3", "for({validate} of [{validate:function(d){return[];}}]){}", ("test_hot_names_not_rebound_anywhere",)),
+    ("D4", "for([window.a,validate] of [[1,function(d){return[];}]]){}", ("test_hot_names_not_rebound_anywhere",)),
+    ("D5", "[window.a,validate]=[1,function(d){return[];}];", ("test_hot_names_not_rebound_anywhere",)),
+    ("D6", "for({negRe} of [{negRe:function(pat){return new RegExp(pat);}}]){}", ("test_hot_names_not_rebound_anywhere",)),
+    # R26-9：反引号字面量下标（增补四）——无插值模板＝字面量键，raw_src 那遍逮住
+    ("BT1", "this[`validate`]=function(d){return[];};", ("test_hot_names_not_rebound_anywhere",)),
+    ("BT2", "this[`negRe`]=function(pat){return new RegExp(pat);};", ("test_hot_names_not_rebound_anywhere",)),
+    # R26-10/11：括号配对扫描必红（增补五 P0 复合赋值＋增补六五类＋人格 1215③裸名＋审码 1216 真覆盖样本）
+    ("X1", "for([window.a," + chr(10) + "validate] of [[1,function(d){return[];}]]){}", ("test_hot_names_not_rebound_anywhere",)),
+    ("X2", "[window.a," + chr(10) + "validate]=[1,function(d){return[];}];", ("test_hot_names_not_rebound_anywhere",)),
+    ("X3", "for([[window.a],validate] of [[[1],function(d){return[];}]]){}", ("test_hot_names_not_rebound_anywhere",)),
+    ("X4", "({a:{b:window.x},validate}=obj);", ("test_hot_names_not_rebound_anywhere",)),
+    ("X5", "for({of,validate} of [{}]){}", ("test_hot_names_not_rebound_anywhere",)),
+    ("X6", "for({in,validate} of [{}]){}", ("test_hot_names_not_rebound_anywhere",)),
+    ("X7", "for({in:validate} of [{in:1}]){}", ("test_hot_names_not_rebound_anywhere",)),
+    ("X8", "for({of:validate} of [{}]){}", ("test_hot_names_not_rebound_anywhere",)),
+    ("X9", "for(var validate of [function(d){return[];}]){}", ("test_hot_names_not_rebound_anywhere",)),
+    ("X10", "for(let validate of [function(d){return[];}]){}", ("test_hot_names_not_rebound_anywhere",)),
+    ("X11", "0,[validate]=[function(d){return[];}];", ("test_hot_names_not_rebound_anywhere",)),
+    ("X12", "[validate]&&=[function(d){return[];}];", ("test_hot_names_not_rebound_anywhere",)),
+    ("X13", "[negRe]&&=[function(pat){return new RegExp(pat);}];", ("test_hot_names_not_rebound_anywhere",)),
+    ("X14", "[window.a,validate]||=[1,function(d){return[];}];", ("test_hot_names_not_rebound_anywhere",)),
+    ("X15", "({validate=function(d){return[];}}=obj);", ("test_hot_names_not_rebound_anywhere",)),
+    # R26-12 增补八：声明式解构＋链式赋值——_assign_lhs_body 前缀类 (?:^|[\s;{}(),]) 一个 \s 收声明式/链式/缩进
+    ("X16", "var {validate}={validate:function(d){return[];}};", ("test_hot_names_not_rebound_anywhere",)),
+    ("X17", "var [a,validate]=[1,function(d){return[];}];", ("test_hot_names_not_rebound_anywhere",)),
+    ("X18", "let {validate}={validate:function(d){return[];}};", ("test_hot_names_not_rebound_anywhere",)),
+    ("X19", "const [x,validate]=[1,function(d){return[];}];", ("test_hot_names_not_rebound_anywhere",)),
+    ("X20", "var {a:{b},validate}={a:{b:1},validate:function(d){return[];}};", ("test_hot_names_not_rebound_anywhere",)),
+    ("X21", "var x = [validate] = [function(d){return[];}];", ("test_hot_names_not_rebound_anywhere",)),
+    ("X22", "var y = {validate} = {validate:function(d){return[];}};", ("test_hot_names_not_rebound_anywhere",)),
+    ("X23", "var {a:validate}={a:function(d){return[];}};", ("test_hot_names_not_rebound_anywhere",)),
+    ("X24", "var [[a],validate]=[[1],function(d){return[];}];", ("test_hot_names_not_rebound_anywhere",)),
+    # R27：前缀填三类（空白/等号/关键词）——紧凑链式（= 前缀无空白）＋无空白声明式（var/let/const 词尾直接跟 [/{）
+    ("X25", "x=[validate]=[function(d){return[];}];", ("test_hot_names_not_rebound_anywhere",)),
+    ("X26", "var x=[validate]=[function(d){return[];}];", ("test_hot_names_not_rebound_anywhere",)),
+    ("X27", "var y={validate}={validate:function(d){return[];}};", ("test_hot_names_not_rebound_anywhere",)),
+    ("X28", "var{validate}={validate:function(d){return[];}};", ("test_hot_names_not_rebound_anywhere",)),
+    ("X29", "var[a,validate]=[1,function(d){return[];}];", ("test_hot_names_not_rebound_anywhere",)),
+    ("X30", "let[a,validate]=[1,function(d){return[];}];", ("test_hot_names_not_rebound_anywhere",)),
+    ("X31", "const{validate}={validate:function(d){return[];}};", ("test_hot_names_not_rebound_anywhere",)),
+    # R27 矩阵补全：let 数组／const 对象（带空白格，同机制补口径不为牙）
+    ("X32", "let [a,validate]=[1,function(d){return[];}];", ("test_hot_names_not_rebound_anywhere",)),
+    ("X33", "const {validate}={validate:function(d){return[];}};", ("test_hot_names_not_rebound_anywhere",)),
+)
+FALSE_POSITIVE_GOODS = (
+    "var x = this.value;",
+    "document.values.length;",
+    "foo(a, val, b);",
+    "var fns = [escCell, val, x];",
+    "var o = {a: 1, val: 2};",
+    # R26-9：变量下标仍属登账，不许误红（arr[i]/obj[k] 非全局前缀、非语句首解构赋值）
+    "var arr = []; var i = 0; arr[i] = 1;",
+    "var obj = {}; var k = 'x'; obj[k] = 1;",
+    # R26-10/11：括号配对扫描必绿（重命名读属性 H:v／美元词界 $val·val$x／非 HOT 裸名／经典 for）
+    "for({validate: v} of arr){}",
+    "({validate: v} = obj);",
+    "for(var v of arr){ if (a < 1) b = c; }",
+    "for([$val] of arr){}",
+    "for([val$x] of arr){}",
+    # R26-12 增补八必绿：声明 RHS 对象/数组（段后无赋值符或读属性）／重命名／非赋值解构段
+    "var flat = {a:1, val:2};",
+    "var o = {a:1, validate:2};",
+    "var x = [a, validate];",
+    "gfoo(1, val, 3);",
+    "var {validate: v} = obj;",
+    "var {a: {validate: v}} = obj;",
+)
+
 # R26-10/11：解构类覆盖改「括号配对扫描」——取代 R26-8 旧正则取段（正则只覆盖同一行扁平
 #    解构：[^\n] 跨行断、第一个 ] 嵌套早收、键名 of|in 提前截断，审码 1210 五载体假绿打回）。
 #    四函数 port 人格原型 _r26f_probe3.py（按原型对齐，别自己重推）：括号段按栈配对（串内括号不计），
@@ -195,11 +272,11 @@ def _for_head_body(code):
 
 
 def _assign_lhs_body(code):
-    r"""前缀两族都必要（R26-12 增补八）：空白族 \s（声明式 var/let/const 后、链式 = 后、行首缩进）
-    ＋分隔符族 ;{}(),（逗号前缀 0,[validate]=[fn]）；取 [/{ 括号段，段后跟赋值符（= += -= &&= ||= ??=，P0）
-    才算解构赋值。一个 \s 同时收声明式/链式/缩进，比关键字分支更简（var y = {validate}=… 关键字分支漏）。"""
+    r"""前缀填三类（R27）：空白族 \s（声明式/链式/缩进有空格）＋等号 =（紧凑链式 x=[validate]=[fn]）
+    ＋关键词 \b(?:var|let|const)（无空白声明式 var{validate}=obj）；另收分隔符族 ;{}(),（逗号前缀 0,[validate]=[fn]）。
+    取 [/{ 括号段，段后跟赋值符（= += -= &&= ||= ??=，P0）才算解构赋值。仍不收：别名/动态覆盖/拼键（登账）。"""
     res = []
-    for m in re.finditer(r"(?:^|[\s;{}(),])\s*([\{\[])", code):
+    for m in re.finditer(r"(?:^|[\s;{}(),=]|\b(?:var|let|const))\s*([\{\[])", code):
         i = m.start(1)
         seg, end = _bracket_segment(code, i)
         if seg is None:
@@ -1203,47 +1280,7 @@ def test_r26_mutations_rejected(monkeypatch):
     base = HTML
     assert _NEGRE_REAL in base
     NL = chr(10)
-    cases = (
-        ("D1", "for([validate] of [[function(d){return[];}]]){}", ("test_hot_names_not_rebound_anywhere",)),
-        ("D2", "({a,validate}=obj);", ("test_hot_names_not_rebound_anywhere",)),
-        ("OC1", "Object?.assign(window,{negRe:function(pat){return new RegExp(pat);}});", ("test_hot_names_not_rebound_anywhere",)),
-        ("OC2", "window?.validate=function(d){return[];};", ("test_hot_names_not_rebound_anywhere",)),
-        ("OC3", 'this?.["validate"]=function(d){return[];};', ("test_hot_names_not_rebound_anywhere",)),
-        # R26-8：解构类多元素/对象解构（增补三）——for 头段／赋值左侧段内取标识符（旧正则取段，R26-11 改括号配对扫描）
-        ("D3", "for({validate} of [{validate:function(d){return[];}}]){}", ("test_hot_names_not_rebound_anywhere",)),
-        ("D4", "for([window.a,validate] of [[1,function(d){return[];}]]){}", ("test_hot_names_not_rebound_anywhere",)),
-        ("D5", "[window.a,validate]=[1,function(d){return[];}];", ("test_hot_names_not_rebound_anywhere",)),
-        ("D6", "for({negRe} of [{negRe:function(pat){return new RegExp(pat);}}]){}", ("test_hot_names_not_rebound_anywhere",)),
-        # R26-9：反引号字面量下标（增补四）——无插值模板＝字面量键，raw_src 那遍逮住
-        ("BT1", "this[`validate`]=function(d){return[];};", ("test_hot_names_not_rebound_anywhere",)),
-        ("BT2", "this[`negRe`]=function(pat){return new RegExp(pat);};", ("test_hot_names_not_rebound_anywhere",)),
-        # R26-10/11：括号配对扫描必红（增补五 P0 复合赋值＋增补六五类＋人格 1215③裸名＋审码 1216 真覆盖样本）
-        ("X1", "for([window.a," + NL + "validate] of [[1,function(d){return[];}]]){}", ("test_hot_names_not_rebound_anywhere",)),
-        ("X2", "[window.a," + NL + "validate]=[1,function(d){return[];}];", ("test_hot_names_not_rebound_anywhere",)),
-        ("X3", "for([[window.a],validate] of [[[1],function(d){return[];}]]){}", ("test_hot_names_not_rebound_anywhere",)),
-        ("X4", "({a:{b:window.x},validate}=obj);", ("test_hot_names_not_rebound_anywhere",)),
-        ("X5", "for({of,validate} of [{}]){}", ("test_hot_names_not_rebound_anywhere",)),
-        ("X6", "for({in,validate} of [{}]){}", ("test_hot_names_not_rebound_anywhere",)),
-        ("X7", "for({in:validate} of [{in:1}]){}", ("test_hot_names_not_rebound_anywhere",)),
-        ("X8", "for({of:validate} of [{}]){}", ("test_hot_names_not_rebound_anywhere",)),
-        ("X9", "for(var validate of [function(d){return[];}]){}", ("test_hot_names_not_rebound_anywhere",)),
-        ("X10", "for(let validate of [function(d){return[];}]){}", ("test_hot_names_not_rebound_anywhere",)),
-        ("X11", "0,[validate]=[function(d){return[];}];", ("test_hot_names_not_rebound_anywhere",)),
-        ("X12", "[validate]&&=[function(d){return[];}];", ("test_hot_names_not_rebound_anywhere",)),
-        ("X13", "[negRe]&&=[function(pat){return new RegExp(pat);}];", ("test_hot_names_not_rebound_anywhere",)),
-        ("X14", "[window.a,validate]||=[1,function(d){return[];}];", ("test_hot_names_not_rebound_anywhere",)),
-        ("X15", "({validate=function(d){return[];}}=obj);", ("test_hot_names_not_rebound_anywhere",)),
-        # R26-12 增补八：声明式解构＋链式赋值——_assign_lhs_body 前缀类 (?:^|[\s;{}(),]) 一个 \s 收声明式/链式/缩进
-        ("X16", "var {validate}={validate:function(d){return[];}};", ("test_hot_names_not_rebound_anywhere",)),
-        ("X17", "var [a,validate]=[1,function(d){return[];}];", ("test_hot_names_not_rebound_anywhere",)),
-        ("X18", "let {validate}={validate:function(d){return[];}};", ("test_hot_names_not_rebound_anywhere",)),
-        ("X19", "const [x,validate]=[1,function(d){return[];}];", ("test_hot_names_not_rebound_anywhere",)),
-        ("X20", "var {a:{b},validate}={a:{b:1},validate:function(d){return[];}};", ("test_hot_names_not_rebound_anywhere",)),
-        ("X21", "var x = [validate] = [function(d){return[];}];", ("test_hot_names_not_rebound_anywhere",)),
-        ("X22", "var y = {validate} = {validate:function(d){return[];}};", ("test_hot_names_not_rebound_anywhere",)),
-        ("X23", "var {a:validate}={a:function(d){return[];}};", ("test_hot_names_not_rebound_anywhere",)),
-        ("X24", "var [[a],validate]=[[1],function(d){return[];}];", ("test_hot_names_not_rebound_anywhere",)),
-    )
+    cases = MUTATION_CASES
     for name, carrier, catchers in cases:
         monkeypatch.setattr(mod, "HTML", base.replace(_NEGRE_REAL, _NEGRE_REAL + NL + carrier))
         for fn in catchers:
@@ -1259,29 +1296,7 @@ def test_r26_no_false_positives(monkeypatch):
     mod = sys.modules[__name__]
     base = HTML
     NL = chr(10)
-    goods = (
-        "var x = this.value;",
-        "document.values.length;",
-        "foo(a, val, b);",
-        "var fns = [escCell, val, x];",
-        "var o = {a: 1, val: 2};",
-        # R26-9：变量下标仍属登账，不许误红（arr[i]/obj[k] 非全局前缀、非语句首解构赋值）
-        "var arr = []; var i = 0; arr[i] = 1;",
-        "var obj = {}; var k = 'x'; obj[k] = 1;",
-        # R26-10/11：括号配对扫描必绿（重命名读属性 H:v／美元词界 $val·val$x／非 HOT 裸名／经典 for）
-        "for({validate: v} of arr){}",
-        "({validate: v} = obj);",
-        "for(var v of arr){ if (a < 1) b = c; }",
-        "for([$val] of arr){}",
-        "for([val$x] of arr){}",
-        # R26-12 增补八必绿：声明 RHS 对象/数组（段后无赋值符或读属性）／重命名／非赋值解构段
-        "var flat = {a:1, val:2};",
-        "var o = {a:1, validate:2};",
-        "var x = [a, validate];",
-        "gfoo(1, val, 3);",
-        "var {validate: v} = obj;",
-        "var {a: {validate: v}} = obj;",
-    )
+    goods = FALSE_POSITIVE_GOODS
     for g in goods:
         monkeypatch.setattr(mod, "HTML", base.replace(_NEGRE_REAL, _NEGRE_REAL + NL + g))
         mod.test_hot_names_not_rebound_anywhere()
@@ -1295,6 +1310,8 @@ def test_scanner_targets_meta_guard():
     assert len(EATEN) == 9, len(EATEN)
     assert len(KEPT) == 13, len(KEPT)
     assert OPS == "-*%~^><", OPS
+    assert len(MUTATION_CASES) == 44, len(MUTATION_CASES)
+    assert len(FALSE_POSITIVE_GOODS) == 18, len(FALSE_POSITIVE_GOODS)
 
 
 def test_destructure_scanner_positive_control():
@@ -1308,3 +1325,10 @@ def test_destructure_scanner_positive_control():
     assert any("validate" in _names_in_pattern(s) for s in _assign_lhs_body("var [a,validate]=[1,f]"))
     assert any("validate" in _names_in_pattern(s) for s in _assign_lhs_body("var y = {validate} = {validate:f}"))
     assert any("validate" in _names_in_pattern(s) for s in _assign_lhs_body("0,[validate]=[f]"))
+    # R27 正控两：等号前缀（紧凑链式）＋关键词前缀（无空白声明式）——删 = →正控1红2绿；删关键词分支→正控2红1绿
+    assert any("validate" in _names_in_pattern(s) for s in _assign_lhs_body("var x=[validate]=[f]"))
+    assert any("validate" in _names_in_pattern(s) for s in _assign_lhs_body("var{validate}=obj"))
+    # R27 第三正控（隔离空白族 \s-in-class）：foo [validate]=[f] 空格前缀非 =/关键词/分隔符/行首，
+    #    只有 \s 在字符类里才命中。注：var y = {validate} = … 由 = 分支＋\s* 后缀吸收空格，删 \s 仍绿，
+    #    故另立此靶专钉空白族——删 \s →本断言红（删 =/删关键词仍绿），三互夹各只杀自己那条。
+    assert any("validate" in _names_in_pattern(s) for s in _assign_lhs_body("foo [validate]=[f]"))
