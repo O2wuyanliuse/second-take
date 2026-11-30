@@ -119,7 +119,7 @@ KEPT = (
     (UNCLOSED_MULTI_SRC, ["var keep = 1;"]),   # R26-2：多行未闭合靶（钉跨行换行保护变异）
     (UNCLOSED_LATER_SLASH, ["var keep = 1;"]),   # R26-7：跨行继续找斜杠支靶（钉 U2 变异）
 )
-# R26-10/11：解构类覆盖改「括号配对扫描」——取代 R26-8 FORP/LHS 正则段（正则只覆盖同一行扁平
+# R26-10/11：解构类覆盖改「括号配对扫描」——取代 R26-8 旧正则取段（正则只覆盖同一行扁平
 #    解构：[^\n] 跨行断、第一个 ] 嵌套早收、键名 of|in 提前截断，审码 1210 五载体假绿打回）。
 #    四函数 port 人格原型 _r26f_probe3.py（按原型对齐，别自己重推）：括号段按栈配对（串内括号不计），
 #    for 头含裸名支（跳可选 var/let/const），赋值左侧前置含逗号、尾部含复合赋值（P0 回退修真回归）。
@@ -195,10 +195,11 @@ def _for_head_body(code):
 
 
 def _assign_lhs_body(code):
-    """行首/;/{}/()/换行/逗号后 [/{ 取括号段，段后跟赋值符（= += -= &&= ||= ??=，P0）才算
-    解构赋值。逗号前缀（人格 1215②：0,[validate]=[fn]）与复合赋值（[validate]&&=）全覆盖。"""
+    r"""前缀两族都必要（R26-12 增补八）：空白族 \s（声明式 var/let/const 后、链式 = 后、行首缩进）
+    ＋分隔符族 ;{}(),（逗号前缀 0,[validate]=[fn]）；取 [/{ 括号段，段后跟赋值符（= += -= &&= ||= ??=，P0）
+    才算解构赋值。一个 \s 同时收声明式/链式/缩进，比关键字分支更简（var y = {validate}=… 关键字分支漏）。"""
     res = []
-    for m in re.finditer(r"(?:^|[;{}\n(),])\s*([\{\[])", code):
+    for m in re.finditer(r"(?:^|[\s;{}(),])\s*([\{\[])", code):
         i = m.start(1)
         seg, end = _bracket_segment(code, i)
         if seg is None:
@@ -901,7 +902,7 @@ def test_hot_names_not_rebound_anywhere():
     raw_src（保留串）各查一遍——同 R23-2.3／R25-4 口径。R25-5.4 登账：HOT 含 val 且禁项
     不区分作用域，形参同名赋值会误红＝已知误红面。R26-10/11：解构类覆盖改括号配对扫描
     （_for_head_body/_assign_lhs_body 取段＋_names_in_pattern 段内取标识符，美元词界＋对象 H: 读属性
-    跳过），跨行/嵌套/键名 of|in 简写/逗号前缀/复合赋值全覆盖，替 R26-8 FORP/LHS 正则段（审码 1210
+    跳过），跨行/嵌套/键名 of|in 简写/逗号前缀/复合赋值全覆盖，替 R26-8 旧正则取段（审码 1210
     五载体假绿打回）；R26-9：方括号字面量键含反引号（无插值模板＝字面量）。"""
     js = _js_code_only(_exec_script_code(HTML))
     raw_src = _js_code_only(_exec_script_code(HTML), strip_strings=False)
@@ -919,7 +920,7 @@ def test_hot_names_not_rebound_anywhere():
             assert not re.search(p, raw_src), ("覆盖类语义禁项 raw_src", H, p)
         # R26-10/11：解构类覆盖改括号配对扫描——_for_head_body（for 头段，含裸名支）＋
         #    _assign_lhs_body（赋值左侧段，含逗号前缀/复合赋值）取段，_names_in_pattern 段内取标识符
-        #    （美元词界＋对象 H: 读属性跳过）。跨行/嵌套/键名 of|in 简写全覆盖，替 R26-8 FORP/LHS 正则段。
+        #    （美元词界＋对象 H: 读属性跳过）。跨行/嵌套/键名 of|in 简写全覆盖，替 R26-8 旧正则取段。
         for text in (js, raw_src):
             for seg in _for_head_body(text) + _assign_lhs_body(text):
                 assert H not in _names_in_pattern(seg), ("解构覆盖", H, seg)
@@ -1208,7 +1209,7 @@ def test_r26_mutations_rejected(monkeypatch):
         ("OC1", "Object?.assign(window,{negRe:function(pat){return new RegExp(pat);}});", ("test_hot_names_not_rebound_anywhere",)),
         ("OC2", "window?.validate=function(d){return[];};", ("test_hot_names_not_rebound_anywhere",)),
         ("OC3", 'this?.["validate"]=function(d){return[];};', ("test_hot_names_not_rebound_anywhere",)),
-        # R26-8：解构类多元素/对象解构（增补三）——FORP for 头段／LHS 赋值左侧段内取标识符
+        # R26-8：解构类多元素/对象解构（增补三）——for 头段／赋值左侧段内取标识符（旧正则取段，R26-11 改括号配对扫描）
         ("D3", "for({validate} of [{validate:function(d){return[];}}]){}", ("test_hot_names_not_rebound_anywhere",)),
         ("D4", "for([window.a,validate] of [[1,function(d){return[];}]]){}", ("test_hot_names_not_rebound_anywhere",)),
         ("D5", "[window.a,validate]=[1,function(d){return[];}];", ("test_hot_names_not_rebound_anywhere",)),
@@ -1232,6 +1233,16 @@ def test_r26_mutations_rejected(monkeypatch):
         ("X13", "[negRe]&&=[function(pat){return new RegExp(pat);}];", ("test_hot_names_not_rebound_anywhere",)),
         ("X14", "[window.a,validate]||=[1,function(d){return[];}];", ("test_hot_names_not_rebound_anywhere",)),
         ("X15", "({validate=function(d){return[];}}=obj);", ("test_hot_names_not_rebound_anywhere",)),
+        # R26-12 增补八：声明式解构＋链式赋值——_assign_lhs_body 前缀类 (?:^|[\s;{}(),]) 一个 \s 收声明式/链式/缩进
+        ("X16", "var {validate}={validate:function(d){return[];}};", ("test_hot_names_not_rebound_anywhere",)),
+        ("X17", "var [a,validate]=[1,function(d){return[];}];", ("test_hot_names_not_rebound_anywhere",)),
+        ("X18", "let {validate}={validate:function(d){return[];}};", ("test_hot_names_not_rebound_anywhere",)),
+        ("X19", "const [x,validate]=[1,function(d){return[];}];", ("test_hot_names_not_rebound_anywhere",)),
+        ("X20", "var {a:{b},validate}={a:{b:1},validate:function(d){return[];}};", ("test_hot_names_not_rebound_anywhere",)),
+        ("X21", "var x = [validate] = [function(d){return[];}];", ("test_hot_names_not_rebound_anywhere",)),
+        ("X22", "var y = {validate} = {validate:function(d){return[];}};", ("test_hot_names_not_rebound_anywhere",)),
+        ("X23", "var {a:validate}={a:function(d){return[];}};", ("test_hot_names_not_rebound_anywhere",)),
+        ("X24", "var [[a],validate]=[[1],function(d){return[];}];", ("test_hot_names_not_rebound_anywhere",)),
     )
     for name, carrier, catchers in cases:
         monkeypatch.setattr(mod, "HTML", base.replace(_NEGRE_REAL, _NEGRE_REAL + NL + carrier))
@@ -1263,6 +1274,13 @@ def test_r26_no_false_positives(monkeypatch):
         "for(var v of arr){ if (a < 1) b = c; }",
         "for([$val] of arr){}",
         "for([val$x] of arr){}",
+        # R26-12 增补八必绿：声明 RHS 对象/数组（段后无赋值符或读属性）／重命名／非赋值解构段
+        "var flat = {a:1, val:2};",
+        "var o = {a:1, validate:2};",
+        "var x = [a, validate];",
+        "gfoo(1, val, 3);",
+        "var {validate: v} = obj;",
+        "var {a: {validate: v}} = obj;",
     )
     for g in goods:
         monkeypatch.setattr(mod, "HTML", base.replace(_NEGRE_REAL, _NEGRE_REAL + NL + g))
@@ -1285,3 +1303,8 @@ def test_destructure_scanner_positive_control():
     assert any("validate" in _names_in_pattern(s) for s in _for_head_body("for({validate} of x)"))
     assert any("validate" in _names_in_pattern(s) for s in _assign_lhs_body(chr(10) + "[window.a,validate]=[1,f]"))
     assert any("validate" in _names_in_pattern(s) for s in _assign_lhs_body("({a,validate}=obj)"))
+    # R26-12 增补八：声明式＋链式＋逗号前缀正控——前缀两族须真检出（去 \s→链式断言红；只留 \s→逗号断言红）
+    assert any("validate" in _names_in_pattern(s) for s in _assign_lhs_body("var {validate}=obj"))
+    assert any("validate" in _names_in_pattern(s) for s in _assign_lhs_body("var [a,validate]=[1,f]"))
+    assert any("validate" in _names_in_pattern(s) for s in _assign_lhs_body("var y = {validate} = {validate:f}"))
+    assert any("validate" in _names_in_pattern(s) for s in _assign_lhs_body("0,[validate]=[f]"))
