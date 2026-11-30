@@ -210,12 +210,14 @@ FALSE_POSITIVE_GOODS = (
     "var {a: {validate: v}} = obj;",
     # R28 必绿两：成员访问（空白前缀前紧邻非关键字标识符）读键不重绑全局，_member_write_prefix 排除
     "obj [validate] = 1;",
-    "foo [k] = 1;",
+    "foo [validate] = 1;",  # R28-补四：装饰靶换有牙（原 foo [k] k 非 HOT 无牙；foo 局部对象 HOT 名成员写，删 _member_write_prefix 转红）
     # R28-补一必绿追加：tab 分隔成员写（按行排除）＋三目无赋值左侧
     "obj" + chr(9) + "[validate] = 1;",
-    "var t = a ? [1] : [2];",
+    "var t = a ? [1] : [2];",  # 装饰靶：段内无 HOT 名，无独立牙（R28-补四登账）
     # R28-补二必绿追加：无空格成员写（obj[validate]=1，普通对象名非接收者，两网同口径排除）
     "obj[validate] = 1;",
+    # R28-补四必绿追加：== 比较非赋值（994 网 =(?!=) 排误红）
+    "if ([validate] == 1) { }",
 )
 
 # R26-10/11：解构类覆盖改「括号配对扫描」——取代 R26-8 旧正则取段（正则只覆盖同一行扁平
@@ -1003,7 +1005,8 @@ def test_hot_identifiers_unique():
         # R28-补二：[H]= 宽网与 _assign_lhs_body 同签名（p=括号下标 m.start()）、同收口名单——同行普通对象名
         #    （obj [validate]=1／obj\t[validate]=1 读键成员写，不重绑全局）则 continue；
         #    行首/换行/文本首/运算符前缀（var [validate]=／[validate]=／x=[validate]=）仍红。
-        for m in re.finditer(rf"\[\s*{name}\s*\]\s*=", js):
+        # R28-补四：= 加负向先行 =(?!=) 排比较 ==（if ([validate] == 1) 读键比较非重绑，误红收口）。
+        for m in re.finditer(rf"\[\s*{name}\s*\]\s*=(?!=)", js):
             if _member_write_prefix(js, m.start()):
                 continue
             raise AssertionError((name, "不许方括号/解构赋值覆盖",
@@ -1365,7 +1368,10 @@ def test_scanner_targets_meta_guard():
     assert len(KEPT) == 13, len(KEPT)
     assert OPS == "-*%~^><", OPS
     assert len(MUTATION_CASES) == 54, len(MUTATION_CASES)
-    assert len(FALSE_POSITIVE_GOODS) == 23, len(FALSE_POSITIVE_GOODS)
+    assert len(FALSE_POSITIVE_GOODS) == 24, len(FALSE_POSITIVE_GOODS)
+    # R28-补四：身份断言——用例名无重复／必绿无重复（堵同名载体或重复样本凑数）
+    assert len({c[0] for c in MUTATION_CASES}) == len(MUTATION_CASES)
+    assert len(set(FALSE_POSITIVE_GOODS)) == len(FALSE_POSITIVE_GOODS)
 
 
 def test_destructure_scanner_positive_control():
