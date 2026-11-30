@@ -77,6 +77,9 @@ T7_SRC = "var t = " + _BT + "alpha" + chr(10) + "RULES.export.map" + chr(10) + "
 T8_SRC = 'var d = {} / 2; var u = "RULES.export.map"; var keep = 1;'
 # R25-3：未闭合正则（+ 后 / 起点、同行无闭合）不消费按除号 i+1——下游死串仍须被剥、真代码保留
 UNCLOSED_SRC = 'var a = 1 + / 2; var u = "RULES.export.map"; var keep = 1;'
+# R26-2：多行未闭合靶——正则起点后换行才到下游死串。单行靶走同行末 -1 路径，钉不住
+#    「跨行换行保护改回 return None」变异；多行靶走换行路径，恢复保护（None 原样保留）会吞下游死串→红。
+UNCLOSED_MULTI_SRC = 'var a = 1 + / 2;' + chr(10) + 'var u = "RULES.export.map";' + chr(10) + 'var keep = 1;'
 CARRIERS = (
     "function negRe(pat){ var _k = " + _BT + "a${ " + _BT + _NEGRE_DEAD + _BT + " }b" + _BT + "; return new RegExp(pat); }",
     "function negRe(pat){ var _k = 1 + /" + _NEGRE_DEAD + "/.source.length; return new RegExp(pat); }",
@@ -109,6 +112,7 @@ KEPT = (
     (T7_SRC, ["var keep = 1;"]),   # R24-4：跨行模板后真代码保留（模板体另断言被剥）
     (T8_SRC, ["var keep = 1;"]),   # R24-4：同行未闭合正则后真代码保留（死串另断言被剥）
     (UNCLOSED_SRC, ["var keep = 1;"]),   # R25-3：未闭合正则 i+1 不吞段，下游真代码保留
+    (UNCLOSED_MULTI_SRC, ["var keep = 1;"]),   # R26-2：多行未闭合靶（钉跨行换行保护变异）
 )
 
 
@@ -540,8 +544,8 @@ HOT = ("negRe", "val", "escCell", "collect", "validate", "renderPromptDraft", "u
 #    window["neg"+"Re"]／globalThis\n["validate"] 剥串后不可见，保留串文本才逮得住。
 GLOBAL_BANNED = (
     r"window\s*\[", r"globalThis\s*\[", r"eval\s*\(", r"new\s+Function",
-    r"document\s*\.\s*write", r"Reflect\s*\.",
-    r"Object\s*\.\s*defineProperty",
+    r"document\s*\??\.\s*write", r"Reflect\s*\??\.",
+    r"Object\s*\??\.\s*defineProperty",
     r"Object\s*\[\s*[\"']defineProperty[\"']\s*\]",
     r"\[\s*[\"']defineProperty[\"']\s*\]",
 )
@@ -809,19 +813,25 @@ def test_hot_names_not_rebound_anywhere():
     assign = r"(?:=(?!=)|\+=|&&=|\|\|=|\?\?=)"
     for H in HOT:
         pats = (
-            pre + r"\s*\.\s*" + H,
-            pre + r"\s*\[\s*" + qs + H + qs + r"\s*\]",
+            # R26-1①/R26-6：点号加右词界（this.value/document.values 不误红，val 是 value 前缀）＋可选链 \??\.
+            pre + r"\s*\??\.\s*" + H + r"(?![\w$])",
+            # R26-6：方括号容可选链前缀 this?.["validate"]；字面量键精确匹配（拼键/计算键登账不修）
+            pre + r"\s*(?:\??\.)?\s*\[\s*" + qs + H + qs + r"\s*\](?![\w$])",
             r"for\s*\(\s*" + H + r"\s+(?:of|in)\b",
-            r"[{,]\s*" + H + r"\s*[,}]",
+            # R26-1.3：for 数组解构头 for([H] of/in …)（D1 必红）
+            r"for\s*\(\s*\[\s*" + H + r"\s*\]\s+(?:of|in)\b",
+            # R26-1④：解构/对象字面量且其后赋值（({H}=…)/({a,H}=…)），不再把逗号当边界（foo(a,H,b)/[a,H,b] 不误红）
+            r"\{\s*(?:[^{}]*,\s*)?" + H + r"\s*(?:\s*,\s*[^{}]*)?\}\s*=",
             r"\[\s*" + qso + H + qso + r"\s*\]\s*" + assign,
         )
         for p in pats:
             assert not re.search(p, js), ("覆盖类语义禁项 js", H, p)
             assert not re.search(p, raw_src), ("覆盖类语义禁项 raw_src", H, p)
     for p in (
-        r"Object\s*(?:\.\s*assign|\[\s*" + qs + "assign" + qs + r"\s*\])\s*\(",
-        r"Object\s*(?:\.\s*defineProperty|\[\s*" + qs + "defineProperty" + qs + r"\s*\])",
-        r"Reflect\s*\.", r"eval\s*\(", r"new\s+Function", r"document\s*\.\s*write\s*\(",
+        # R26-6：点号入口容可选链 \??\.（Object?.assign / Object?.defineProperty / document?.write）
+        r"Object\s*(?:\??\.\s*assign|\[\s*" + qs + "assign" + qs + r"\s*\])\s*\(",
+        r"Object\s*(?:\??\.\s*defineProperty|\[\s*" + qs + "defineProperty" + qs + r"\s*\])",
+        r"Reflect\s*\??\.", r"eval\s*\(", r"new\s+Function", r"document\s*\??\.\s*write\s*\(",
     ):
         assert not re.search(p, js), ("全局动态覆盖入口 js", p)
         assert not re.search(p, raw_src), ("全局动态覆盖入口 raw_src", p)
@@ -867,7 +877,7 @@ def test_js_code_only_synthetic_targets():
         for nd in needles:
             assert nd in out, (src, nd, out)
     # R24-4／R25-3：T7 跨行模板体／T8 同行未闭合／UNCLOSED_SRC 未闭合正则后字符串——死标记须被剥
-    for src in (T7_SRC, T8_SRC, UNCLOSED_SRC):
+    for src in (T7_SRC, T8_SRC, UNCLOSED_SRC, UNCLOSED_MULTI_SRC):
         out = _js_code_only(src)
         _eq_len_newlines(src, out)
         assert "RULES.export.map" not in out, (src, out)
@@ -958,6 +968,16 @@ def test_exec_script_shape_rejects(monkeypatch):
             mod._exec_script_code(mod.HTML)
     # json 作第二段（经典段开标签换成 json type）→ 经典段不许 type，红
     mutated = base_html.replace("<script>", '<script type="application/json">', 1)
+    monkeypatch.setattr(mod, "HTML", mutated)
+    with pytest.raises(AssertionError):
+        mod._exec_script_code(mod.HTML)
+    # R26-4④：大写/别名 type 属「第二段不许有 type」判定（结构钉不复刻 MIME 大小写语义）
+    mutated = base_html.replace("<script>", '<script type="TEXT/JAVASCRIPT">', 1)
+    monkeypatch.setattr(mod, "HTML", mutated)
+    with pytest.raises(AssertionError):
+        mod._exec_script_code(mod.HTML)
+    # R26-4④：title 内 script 也被 find_all 计入→段数≠2 红（惰性容器清单含 title·R25-5③）
+    mutated = base_html.replace("</body>", '<title><script>' + _NEGRE_SHELL + '</script></title>\n</body>')
     monkeypatch.setattr(mod, "HTML", mutated)
     with pytest.raises(AssertionError):
         mod._exec_script_code(mod.HTML)
@@ -1056,8 +1076,9 @@ def test_r25_coverage_mutations_rejected(monkeypatch):
 
 
 def test_r25_counterexamples_green(monkeypatch):
-    """R25-6 反例必绿：①岛段属性换序（id 先 type 后）②<script defer> 仍过结构钉
-    ③RULES=JSON.parse(...) 单次初始化（真页面本态）。结构钉按属性 dict 判，不靠字面顺序。"""
+    """R25-6/R26-4③ 反例必绿：①岛段属性换序（id 先 type 后）②<script defer> 仍过结构钉。
+    结构钉按属性 dict 判，不靠字面顺序。（原第三段「setattr base 再调 hot_identifiers」是真页面
+    本态、无变异＝装饰，R26-4③ 删；RULES 单次初始化本态由 test_hot_identifiers_unique 本身钉。）"""
     import sys
     mod = sys.modules[__name__]
     base = HTML
@@ -1072,14 +1093,58 @@ def test_r25_counterexamples_green(monkeypatch):
     monkeypatch.setattr(mod, "HTML", deferred)
     mod.test_hot_identifiers_unique()
     mod.test_hot_names_not_rebound_anywhere()
-    monkeypatch.setattr(mod, "HTML", base)
-    mod.test_hot_identifiers_unique()   # RULES 单次初始化本态绿
+
+
+def test_r26_mutations_rejected(monkeypatch):
+    """R26-5/R26-6 变异必红（逐条用例名）：D1 for 数组解构头／D2 解构且其后赋值／可选链三载体
+    （Object?.assign／window?.validate／this?.["validate"]）注入真 negRe 定义行后→
+    test_hot_names_not_rebound_anywhere 红。拼键/计算键（this["val"+"idate"]／window[k]）登账不修
+    （人格 11:28 裁：与别名同类，静态钉上限，只挡手误级），不列必红。"""
+    import sys
+    import pytest
+    mod = sys.modules[__name__]
+    base = HTML
+    assert _NEGRE_REAL in base
+    NL = chr(10)
+    cases = (
+        ("D1", "for([validate] of [[function(d){return[];}]]){}", ("test_hot_names_not_rebound_anywhere",)),
+        ("D2", "({a,validate}=obj);", ("test_hot_names_not_rebound_anywhere",)),
+        ("OC1", "Object?.assign(window,{negRe:function(pat){return new RegExp(pat);}});", ("test_hot_names_not_rebound_anywhere",)),
+        ("OC2", "window?.validate=function(d){return[];};", ("test_hot_names_not_rebound_anywhere",)),
+        ("OC3", 'this?.["validate"]=function(d){return[];};', ("test_hot_names_not_rebound_anywhere",)),
+    )
+    for name, carrier, catchers in cases:
+        monkeypatch.setattr(mod, "HTML", base.replace(_NEGRE_REAL, _NEGRE_REAL + NL + carrier))
+        for fn in catchers:
+            with pytest.raises(AssertionError):
+                getattr(mod, fn)()
+
+
+def test_r26_no_false_positives(monkeypatch):
+    r"""R26-1 误红五例必绿：val 是 value 前缀、逗号非解构边界——正常写法不得变红。
+    注入真 negRe 定义行后调 test_hot_names_not_rebound_anywhere／test_hot_identifiers_unique 均须通过
+    （右词界 (?![\w$]) 挡 this.value/document.values；④改解构且赋值挡 foo(a,val,b)/[escCell,val,x]/{a:1,val:2}）。"""
+    import sys
+    mod = sys.modules[__name__]
+    base = HTML
+    NL = chr(10)
+    goods = (
+        "var x = this.value;",
+        "document.values.length;",
+        "foo(a, val, b);",
+        "var fns = [escCell, val, x];",
+        "var o = {a: 1, val: 2};",
+    )
+    for g in goods:
+        monkeypatch.setattr(mod, "HTML", base.replace(_NEGRE_REAL, _NEGRE_REAL + NL + g))
+        mod.test_hot_names_not_rebound_anywhere()
+        mod.test_hot_identifiers_unique()
 
 
 def test_scanner_targets_meta_guard():
     """R23-3 元守卫：载体/靶条数与 OPS 钉死——删任一载体或靶（或删循环）→本用例红，
-    堵『删载体/删循环全量照绿』。条数＝CARRIERS 7／EATEN 9／KEPT 11（R25-3 +UNCLOSED_SRC）／OPS 六起点。"""
+    堵『删载体/删循环全量照绿』。条数＝CARRIERS 7／EATEN 9／KEPT 12（R26-2 +UNCLOSED_MULTI_SRC）／OPS 六起点。"""
     assert len(CARRIERS) == 7, len(CARRIERS)
     assert len(EATEN) == 9, len(EATEN)
-    assert len(KEPT) == 11, len(KEPT)
+    assert len(KEPT) == 12, len(KEPT)
     assert OPS == "-*%~^><", OPS
