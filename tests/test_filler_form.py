@@ -215,17 +215,26 @@ def test_forbid_pattern_clause_negation():
 
 
 def test_neg_chars_single_source():
-    """R-15 登账：否定字集只在岛里一个常量定义（neg_chars），三条 forbid_pattern 与
-    combo_pattern 都从它拼（{{NEG}} 占位），不许各写一份字面量。"""
-    assert RULES["neg_chars"] == "不别未无莫勿没禁毋"
+    """R-15/R16-2：否定字集只在岛里一个常量 neg_chars 定义（派生式，不写死第二份字集）。
+    从每条 pattern 解析后取守卫字集与窗口类字集，断言都 == RULES['neg_chars']；N-V4 combo
+    两处字集都比。将来合法扩字只改岛常量，用例不误红（禁/毋的行为已由必绿三条钉住）。"""
+    neg = RULES["neg_chars"]
     island = re.search(r'<script[^>]*id="filler-rules"[^>]*>(.*?)</script>', HTML, re.S).group(1)
-    assert island.count("不别未无莫勿没禁毋") == 1, "否定字集字面量只许出现一次（neg_chars 常量）"
+    assert island.count(neg) == 1, "否定字集字面量只许出现一次（neg_chars 常量）"
     nv = {r["id"]: r for r in RULES["nv"]}
+    guard_re = re.compile(r"\(\?!\[\^，。；、\\n\]\*\[([^\]]+)\]\)")
+    window_re = re.compile(r"\[\^，。；、\\n([^\]]+)恒定\]")
     for rid in ("N-V1", "N-V3", "N-V4"):
         assert "{{NEG}}" in nv[rid]["forbid_pattern"], rid
-        assert "不别未无莫勿没" not in nv[rid]["forbid_pattern"], rid
+        guards = guard_re.findall(_resolve_neg(nv[rid]["forbid_pattern"]))
+        assert guards, rid + " 缺小句守卫字集"
+        assert all(g == neg for g in guards), (rid, guards, neg)
     assert "{{NEG}}" in nv["N-V4"]["combo_pattern"]
-    assert "不别未无莫勿没" not in nv["N-V4"]["combo_pattern"]
+    combo = _resolve_neg(nv["N-V4"]["combo_pattern"])
+    guards = guard_re.findall(combo)
+    windows = window_re.findall(combo)
+    assert guards and all(g == neg for g in guards), ("combo 守卫字集", guards, neg)
+    assert windows and all(w == neg for w in windows), ("combo 窗口类字集", windows, neg)
 
 
 def test_export_columns_match_mirror_header():
@@ -464,3 +473,34 @@ def test_filler_chain_structural_closure():
     vbody = _strip_js_comments(vbody)
     assert re.search(r"d\[\s*[\"']生成上限[\"']\s*\]", vbody), "validate 须从 d 取生成上限"
     assert re.search(r"cap\s*>\s*0\s*&&\s*dur\s*>\s*cap", vbody), "validate 须判时长超生成上限"
+
+
+def test_negre_definition_real():
+    """R16-1 针1：negRe 定义体真含 RULES.neg_chars 与 split/join（不许空壳）。
+    变异 C（删 negRe 整行）→ 本针红。对剥注释后文本。"""
+    js = _strip_js_comments(re.search(r"<script>(.*?)</script>", HTML, re.S).group(1))
+    line = next((ln for ln in js.splitlines() if "function negRe(" in ln), None)
+    assert line is not None, "缺 negRe 定义（变异 C：删整行）"
+    assert "RULES.neg_chars" in line, "negRe 须从岛常量 neg_chars 取字集"
+    assert "split" in line and "join" in line, "negRe 须 split/join 解析 {{NEG}} 占位"
+
+
+def test_validate_nv_dispatch_order():
+    """R16-1 针2：validate 的 nv 循环依序 negRe(forbid_pattern)→else if(forbid)→negRe(combo)。
+    变异 B（else if 改 if）→ 本针红。对剥注释后文本。"""
+    js = _strip_js_comments(re.search(r"<script>(.*?)</script>", HTML, re.S).group(1))
+    vbody = re.search(r"function validate\(d\)\{(.*?)\n\}", js, re.S).group(1)
+    a = vbody.find("negRe(rule.forbid_pattern)")
+    b = vbody.find("else if (rule.forbid)")
+    c = vbody.find("negRe(rule.combo_pattern)")
+    assert a >= 0 and b >= 0 and c >= 0, ("nv 分派三针缺位", a, b, c)
+    assert a < b < c, "nv 分派须依序 forbid_pattern→else if forbid→combo：" + str((a, b, c))
+
+
+def test_no_raw_regexp_on_patterns():
+    """R16-1 针3：全文不许 new RegExp(rule.forbid_pattern)/new RegExp(rule.combo_pattern)——
+    必须经 negRe 解析 {{NEG}}，直接 new RegExp 会让占位退化成 ASCII 类、守卫全失效。
+    变异 A（negRe 换回 new RegExp）→ 本针红。对剥注释后文本。"""
+    js = _strip_js_comments(re.search(r"<script>(.*?)</script>", HTML, re.S).group(1))
+    assert "new RegExp(rule.forbid_pattern)" not in js, "forbid_pattern 须经 negRe，不许直接 new RegExp"
+    assert "new RegExp(rule.combo_pattern)" not in js, "combo_pattern 须经 negRe，不许直接 new RegExp"
