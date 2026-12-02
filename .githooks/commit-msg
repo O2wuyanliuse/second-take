@@ -4,4 +4,7 @@
 #     [no-procedure-change: 说明为什么这次改了代码但流程没变]
 #
 # 装法：git config core.hooksPath .githooks（与 pre-commit / pre-push 同一处）
-python tools/check_maintenance.py --staged --message-file "$1"
+python tools/check_maintenance.py --staged --message-file "$1" || exit $?
+# 升版闸：包内内容件改没升版须 [no-release-needed: 理由] 放行。
+# 挂 commit-msg 而非 pre-commit——pre-commit 阶段 .git/COMMIT_EDITMSG 仍是上一条，trailer 会失真。
+python tools/check_version_bump.py --message-file "$1"
