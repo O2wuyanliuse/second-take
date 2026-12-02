@@ -19,6 +19,7 @@ MANIFEST.sha256
 .gitignore
 links_scope.json
 AGENTS.md
+assets/hero.svg
 Agent框架/00_主轴_按环节读_v1.md
 Agent框架/00_人机接口层_交付形态与提问纪律.md
 Agent框架/01_规则层_叙事纪律.md
