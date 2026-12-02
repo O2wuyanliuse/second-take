@@ -141,7 +141,7 @@ def test_check_v13_subprocess_on_built_package(pkg):
     )
     out = r.stdout + r.stderr
     assert "V13" in out, out
-    assert "123 个文件 sha256 全核过" in out, out  # 2026-12-02 重钉：manifest 121→124（三件立件进包），清单行数＝文件数−1＝123
+    assert "124 个文件 sha256 全核过" in out, out  # 2026-12-03 重钉：hero.svg 进包，包内文件 124→125，清单行数＝文件数−1＝124
 
 
 def test_check_v13_path_traversal_is_red(pkg):
@@ -249,7 +249,7 @@ def test_check_v13_duplicate_rel_line_is_red(pkg):
 def test_check_v13_drive_relative_path_is_red(pkg, monkeypatch):
     """R2-5：盘符相对路径（isabs=False、不含 ..）→ ntpath.splitdrive 认出盘符，拒收、不读包外。
 
-    边界（人格 18:28 实测）：这条洞只在「包根所在盘 ≠ 清单路径前缀盘」时真正越界——
+    边界（实测）：这条洞只在「包根所在盘 ≠ 清单路径前缀盘」时真正越界——
     ntpath.join 遇异盘原样返回第二段，C:Windows\\win.ini 按 C: 当前目录解析；包根在 C: 时
     join 拼成根内 Windows\\win.ini，读不到包外。故主钉子放 fails 文案「路径非法」，
     spy open 没读包外那条当附加辅证（Windows 跨盘场景）、别当唯一断言。
@@ -285,7 +285,7 @@ def test_check_v13_drive_relative_path_is_red(pkg, monkeypatch):
 
 
 def test_check_v13_absolute_path_is_red(pkg, monkeypatch):
-    """R2-5（审码登记第三条随本次补）：绝对路径独立用例 → isabs 支拒收、不读包外。
+    """R2-5（登记第三条随本次补）：绝对路径独立用例 → isabs 支拒收、不读包外。
 
     变异：去掉 ntpath.splitdrive 支时本用例仍绿（isabs 支还在）＝两支各自有牙。
     """
