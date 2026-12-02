@@ -41,6 +41,7 @@ Agent框架/18_检查器契约_v1.md
 Agent框架/19_位置视图三件套_v1.md
 Agent框架/20_成本度量_v1.md
 Agent框架/21_镜头提示词骨架_v1.md
+Agent框架/22_角色资产契约_v1.md
 Agent框架/_style_fingerprint.py
 Agent框架/同步防断_v1.md
 Agent框架/失败案例集_v1.md
@@ -50,6 +51,8 @@ Agent框架/新手上手引导.md
 Agent框架/环节E0_对齐扫雷操作清单_v1.md
 Agent框架/环节E1_判据表_v1.md
 Agent框架/环节E1_判据表_人版_v1.md
+Agent框架/环节E2-2_美术定调数据层方向建议_v1.md
+Agent框架/环节E4_人物定妆卡提示词标准_v1.md
 Agent框架/环节主线_人端串行_v1.md
 Agent框架/环节推进表_大纲建模_v1.md
 Agent框架/环节表_文字到可视化_v1.md
