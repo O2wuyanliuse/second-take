@@ -6,6 +6,8 @@
 
 简体中文 | [English](README.en.md)
 
+> **English:** a workflow skeleton for long-form AI comic and video projects — fixed stage order, per-step records, and root-cause tracing when output drifts. Full: [English README](README.en.md).
+
 ![红 → 改 → 绿](assets/hero.svg)
 
 </div>
