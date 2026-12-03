@@ -105,7 +105,7 @@ def test_slot_registered_with_gate_flag():
 
 
 def test_ledger_documents_rc2_is_hint_not_backdoor():
-    """人格§六⑤：台账缺＝rc2 提示不阻断是产品口径（不是后门）；路径登记不见了才是 rc1。
+    """§六⑤：台账缺＝rc2 提示不阻断是产品口径（不是后门）；路径登记不见了才是 rc1。
     这句口径写在台账里、机器钉住，别只口头说（文档说要机器不查等于没说）。"""
     led = (REPO / LEDGER).read_text(encoding="utf-8")
     assert "提示不阻断" in led

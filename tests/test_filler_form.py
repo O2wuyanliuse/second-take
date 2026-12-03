@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """填表器（E3-0）的用例：DOM 解析＋JSON 规则岛，零 node 依赖、随处可复跑。
 
-落点写码定（方案许 DOM 解析或 node 侧）：本机与 CI 都无 node，故用纯 Python
+落点由实施定（方案许 DOM 解析或 node 侧）：本机与 CI 都无 node，故用纯 Python
 html.parser 解析 DOM；枚举/禁则/导出列的唯一来源＝filler-rules 数据岛。
 行为断言走规则数据：N-V 的 forbid/combo_pattern 用 re 对坏/好样本实测。
 """
@@ -134,7 +134,7 @@ MUTATION_CASES = (
     # R26-9：反引号字面量下标（增补四）——无插值模板＝字面量键，raw_src 那遍逮住
     ("BT1", "this[`validate`]=function(d){return[];};", ("test_hot_names_not_rebound_anywhere",)),
     ("BT2", "this[`negRe`]=function(pat){return new RegExp(pat);};", ("test_hot_names_not_rebound_anywhere",)),
-    # R26-10/11：括号配对扫描必红（增补五 P0 复合赋值＋增补六五类＋人格 1215③裸名＋审码 1216 真覆盖样本）
+    # R26-10/11：括号配对扫描必红（增补五 P0 复合赋值＋增补六五类＋③裸名＋真覆盖样本）
     ("X1", "for([window.a," + chr(10) + "validate] of [[1,function(d){return[];}]]){}", ("test_hot_names_not_rebound_anywhere",)),
     ("X2", "[window.a," + chr(10) + "validate]=[1,function(d){return[];}];", ("test_hot_names_not_rebound_anywhere",)),
     ("X3", "for([[window.a],validate] of [[[1],function(d){return[];}]]){}", ("test_hot_names_not_rebound_anywhere",)),
@@ -185,7 +185,7 @@ MUTATION_CASES = (
     ("X42", "var [validate]=[function(d){return[];}];", ("test_hot_identifiers_unique",)),
     # R28-补二：接收者收口——this[validate]= 经典脚本里重绑全局（this===window），_RECEIVERS 不排除仍红
     ("X43", "this[validate] = [function(d){return[];}];", ("test_hot_identifiers_unique",)),
-    # R30-2：夹包裹载体——两串字面量夹住真代码，全文 re.sub 会整段删（假绿）；按序扫描保留 script 体必红
+    # R30-2：夹包裹载体——两串字面量夹住真代码，全文 re.sub 会整段删（误判为通过）；按序扫描保留 script 体必红
     ("W1", 'var _x="<textarea>";negRe=function(pat){return new RegExp(pat);};var _y="</textarea>";', ("test_hot_identifiers_unique",)),
     ("W2", 'var _x="<title>";negRe=function(pat){return new RegExp(pat);};var _y="</title>";', ("test_hot_identifiers_unique",)),
 )
@@ -224,8 +224,8 @@ FALSE_POSITIVE_GOODS = (
 )
 
 # R26-10/11：解构类覆盖改「括号配对扫描」——取代 R26-8 旧正则取段（正则只覆盖同一行扁平
-#    解构：[^\n] 跨行断、第一个 ] 嵌套早收、键名 of|in 提前截断，审码 1210 五载体假绿打回）。
-#    四函数 port 人格原型 _r26f_probe3.py（按原型对齐，别自己重推）：括号段按栈配对（串内括号不计），
+#    解构：[^\n] 跨行断、第一个 ] 嵌套早收、键名 of|in 提前截断，五载体误判为通过退回）。
+#    四函数 port 原型 _r26f_probe3.py（按原型对齐，别自己重推）：括号段按栈配对（串内括号不计），
 #    for 头含裸名支（跳可选 var/let/const），赋值左侧前置含逗号、尾部含复合赋值（P0 回退修真回归）。
 def _names_in_pattern(seg):
     r"""段内标识符（美元词界 (?<![\w$])H(?![\w$])）命中 HOT 算覆盖；对象 H: 读属性
@@ -275,7 +275,7 @@ def _bracket_segment(text, start):
 
 def _for_head_body(code):
     """每个 for( 跳空白＋可选 var/let/const：段首 [/{ 取括号段；否则裸名标识符紧跟 of|in
-    （人格 1215③：for(var validate of) 裸名支，否则漏）。经典 for(var i=0;…) 不匹配 of|in 不算。"""
+    （③：for(var validate of) 裸名支，否则漏）。经典 for(var i=0;…) 不匹配 of|in 不算。"""
     res = []
     for m in re.finditer(r"for\s*\(", code):
         i = m.end()
@@ -441,13 +441,13 @@ def test_nv_rules_pass_good_sample():
 
 
 def test_nv4_color_temp_combo_only():
-    """R14-1：N-V4 按小句判否定（人格裁定第三节逐字）——前置小句边界＋小句否定守卫
+    """R14-1：N-V4 按小句判否定（裁定第三节逐字）——前置小句边界＋小句否定守卫
     （小句含不别未无莫勿没整句不判）＋前缀吞吐（允许镜内/把在动词前）＋动词集含切/变/跳/换(到/至)?、
     调(到/至)、箭头；原外层单字后顾删（与小句守卫重复），色温后窗口排除字符类保留。验收只看表（51 句是尺子）。
     牙1 删小句守卫→不承担色温变化绿变红；牙2 删前缀吞吐→镜内切色温红变绿。"""
     nv4 = next(r for r in RULES["nv"] if r["id"] == "N-V4")
     assert nv4["forbid"] == ["切光"]
-    # 必绿 35（人格裁定第四节逐字）
+    # 必绿 35（裁定第四节逐字）
     for s in (
               "色温不变", "色温恒定", "色温一直没变", "色温不要变",
               "色温别乱变", "推到主体，色温恒定", "切换构图，色温不变", "切换到中景，色温恒定",
@@ -459,7 +459,7 @@ def test_nv4_color_temp_combo_only():
               "冷色调，色温恒定", "暖色温铺底", "色温别变", "色温不变，主体在动",
               "别切到色温", "未切到色温", "不切到色温",):
         assert not _hits(nv4, s), s
-    # 必红 16（人格裁定第四节逐字）
+    # 必红 16（裁定第四节逐字）
     for s in (
               "色温跳变，主体不动", "色温切到冷，无抖动", "镜内切色温", "色温从暖切到冷",
               "跳到冷色温", "切到冷色温", "镜内色温跳变", "色温由暖切到冷",
@@ -471,7 +471,7 @@ def test_nv4_color_temp_combo_only():
 def test_forbid_pattern_clause_negation():
     """R-15：forbid 子串也按小句判否定（与 combo 同一套守卫，字集补禁毋）。走真实判定
     路径：取岛 JSON 的 forbid_pattern/combo_pattern 经 neg_chars 解析交 re（_hits 同 validate 序）。
-    必绿 11／必红 5（人格裁定＋增补逐字）。牙①删 N-V4 forbid 守卫→镜内不切光绿变红；
+    必绿 11／必红 5（裁定＋增补逐字）。牙①删 N-V4 forbid 守卫→镜内不切光绿变红；
     牙②删 N-V3 forbid 守卫→不要快推绿变红。"""
     nv = {r["id"]: r for r in RULES["nv"]}
     green = [
@@ -623,7 +623,7 @@ def _scan_string(code, i):
 
 def _scan_template(code, i):
     """R19-1a：反引号模板串按 ${} 深度解析，嵌套模板递归——里层内容一并剥，
-    不留作代码（堵嵌套模板死串假绿）。返回闭合反引号之后的下标。"""
+    不留作代码（堵嵌套模板死串误判为通过）。返回闭合反引号之后的下标。"""
     j, n = i + 1, len(code)
     while j < n:
         c = code[j]
@@ -777,8 +777,8 @@ GLOBAL_BANNED = (
 
 
 # R33：权威＝浏览器 tokenizer（回答「浏览器会不会执行第二段脚本」）。R32 的 OPEN 单条正则
-# 把未加引号属性值里的 " 当标签结束 ⇒ <script foo=a"b> 整条漏掉（假绿，审码 R-1 阻断）；
-# COMMENT_END 的 --\s> 与 plaintext 可闭合是 R32 裁错的假规则（审码 R-2，Chromium 实测）。
+# 把未加引号属性值里的 " 当标签结束 ⇒ <script foo=a"b> 整条漏掉（误判为通过，R-1 阻断）；
+# COMMENT_END 的 --\s> 与 plaintext 可闭合是 R32 裁错的假规则（R-2，Chromium 实测）。
 # R33 起始标签改逐字符状态机 _read_tag（unquoted 值以空白或 > 结束、值里 " ' < 照吞）；
 # 注释结束只认 --> 与 --!>（_comment_end）；plaintext 之后到 EOF 全是文本（break）。
 # _end(name) 闭合标签须 ASCII 空白 [ \t\n\r\f/>] 边界（R34-3：与 _WS 同族；\s 含 \v 比浏览器宽）。
@@ -1017,7 +1017,7 @@ def test_export_map_single_source():
 
 def test_export_map_dead_forms_rejected():
     """R13-5：/* RULES.export.map */ 块注释与 var _unused="RULES.export.map"; 字符串死变量
-    两种写法剥完后都不剩真引用——证明 R12-5b 的牙不是只搜子串（审码 D-2）。"""
+    两种写法剥完后都不剩真引用——证明 R12-5b 的牙不是只搜子串（D-2）。"""
     forms = [
         'function exportRow(){\n  /* RULES.export.map */\n  var x = 1;\n}',
         'function exportRow(){\n  var _unused="RULES.export.map";\n  var x = 1;\n}',
@@ -1130,7 +1130,7 @@ def test_negre_definition_real():
     除分隔串引号外无引号／无注释（fullmatch 之后的冗余断言）。R23-2：唯一性改语义正则
     （语义正则数定义处数）＋禁 negRe=/["negRe"]/Object.defineProperty 三种赋值覆盖；
     删 raw_src count（无独立牙且方向反）。唯一性数 function＋空白＋negRe＋空白＋左括号 的语义匹配。
-    变异 C/D/F/G/H/I/J/K/L/M/T2/T3/T4＋人格两载体→红。"""
+    变异 C/D/F/G/H/I/J/K/L/M/T2/T3/T4＋两载体→红。"""
     js = _js_code_only(_exec_script_code(HTML))
     # R23-2：唯一性改语义正则（参数名任意、名字后可空格）＋禁三种赋值覆盖形态
     assert len(re.findall(r"function\s+negRe\s*\(", js)) == 1, "negRe 只许定义一处（变异K/T4：双声明/名字后空格）"
@@ -1153,13 +1153,13 @@ def test_negre_definition_real():
         "negRe 不许 Object[defineProperty] 方括号覆盖（变异C5）"
     # R23-2.4：删 raw_src count==1——无独立牙（K/N/O 在 js 那条已红），且方向反：
     #    字符串/模板里的同名文本在 raw_src 保留，会把合法死串判红。
-    # R24（审码 R-1）：raw_m 锚到 js 定位的真函数同位（js 与 raw_src 等长对齐），不在
+    # R24（R-1）：raw_m 锚到 js 定位的真函数同位（js 与 raw_src 等长对齐），不在
     #    raw_src 全文搜——模板/字符串里的合法 negRe 副本（decoy）骗不过，真函数 split("") 必红。
     raw_m = re.compile(r"function negRe\(pat\)\{(.*?)\}[ \t]*(?:\n|$)", re.S).match(raw_src, m.start())
     assert raw_m, "缺 negRe 原文函数体（须与 js 定位的真函数同位）"
     rbody = raw_m.group(1)
     body_re = r"""return\s+new\s+RegExp\(\s*pat\.split\(\s*(["'])\{\{NEG\}\}\1\s*\)\.join\(\s*RULES\.neg_chars\s*\)\s*\)\s*;"""
-    assert re.fullmatch(body_re, rbody.strip()), "negRe body 只许一条 return new RegExp(pat.split(占位).join(RULES.neg_chars)); 表达式（人格两载体/加语句必红）"
+    assert re.fullmatch(body_re, rbody.strip()), "negRe body 只许一条 return new RegExp(pat.split(占位).join(RULES.neg_chars)); 表达式（两载体/加语句必红）"
     assert rbody.count("`") == 0, "negRe body 不许反引号（嵌套模板载体）"
     no_sep = re.sub(r"""(["'])\{\{NEG\}\}\1""", "", rbody)
     assert not any(q in no_sep for q in ('"', "'", "`")), "除分隔串引号外不许任何引号（死串载体）"
@@ -1227,13 +1227,13 @@ def test_hot_names_not_rebound_anywhere():
     形态（容空白）：①window/globalThis/this/document/self/top/parent 的点号与方括号下标
     ②for(H of/in …) ③对象字面量键/解构 {H}／({H}=…) ④下标赋值 [H]=／+=／&&=／||=／??=
     （引号可选）⑤全文 Object.assign/Object.defineProperty/Reflect./eval(/new Function/
-    document.write(。人格预检当前经典段五类命中 0（js 与 raw_src 皆 0），不误红。变异 C1–C8 各翻红。
+    document.write(。预检当前经典段五类命中 0（js 与 raw_src 皆 0），不误红。变异 C1–C8 各翻红。
     方括号带引号形态（this["validate"]／Object["defineProperty"]）剥串后不可见，故 js 与
     raw_src（保留串）各查一遍——同 R23-2.3／R25-4 口径。R25-5.4 登账：HOT 含 val 且禁项
     不区分作用域，形参同名赋值会误红＝已知误红面。R26-10/11：解构类覆盖改括号配对扫描
     （_for_head_body/_assign_lhs_body 取段＋_names_in_pattern 段内取标识符，美元词界＋对象 H: 读属性
-    跳过），跨行/嵌套/键名 of|in 简写/逗号前缀/复合赋值全覆盖，替 R26-8 旧正则取段（审码 1210
-    五载体假绿打回）；R26-9：方括号字面量键含反引号（无插值模板＝字面量）。"""
+    跳过），跨行/嵌套/键名 of|in 简写/逗号前缀/复合赋值全覆盖，替 R26-8 旧正则取段（
+    五载体误判为通过退回）；R26-9：方括号字面量键含反引号（无插值模板＝字面量）。"""
     js = _js_code_only(_exec_script_code(HTML))
     raw_src = _js_code_only(_exec_script_code(HTML), strip_strings=False)
     qs = "[" + chr(34) + chr(39) + chr(96) + "]"   # 双/单/反引号 R26-9：无插值模板＝字面量键也算
@@ -1244,7 +1244,7 @@ def test_hot_names_not_rebound_anywhere():
             pre + r"\s*\??\.\s*" + H + r"(?![\w$])",
             # R26-6/R26-9：方括号容可选链前缀 this?.["validate"]；字面量键（双/单/反引号）精确匹配（拼键/变量下标登账不修）
             pre + r"\s*(?:\??\.)?\s*\[\s*" + qs + H + qs + r"\s*\](?![\w$])",
-        )   # 裸名 for(H of/in) 与 for(var H of) 由 _for_head_body 裸名支覆盖（人格 1215③）
+        )   # 裸名 for(H of/in) 与 for(var H of) 由 _for_head_body 裸名支覆盖（③）
         for p in pats:
             assert not re.search(p, js), ("覆盖类语义禁项 js", H, p)
             assert not re.search(p, raw_src), ("覆盖类语义禁项 raw_src", H, p)
@@ -1337,7 +1337,7 @@ def test_js_code_only_synthetic_targets():
 
 
 def test_negre_dead_carriers_rejected(monkeypatch):
-    """R19-2／R20-2／R21-2／R21-6／R23-6：CARRIERS 七载体（人格两载体＋死串＋J/K/L/M）＋
+    """R19-2／R20-2／R21-2／R21-6／R23-6：CARRIERS 七载体（两载体＋死串＋J/K/L/M）＋
     N/O/P/Q/T1 第二段可执行 script 覆盖＋T2/T3/T4 改主段赋值/双声明，注入后针1 必红。
     反例（json 岛/src 外链）不当代码，见 test_exec_script_excludes_json_and_src。"""
     import sys
@@ -1439,7 +1439,7 @@ def test_scan_scripts_properties():
     # R33 追加四直测（unquoted 引号照吞／带空格闭合／引号断名／纯文本收口）
     q1 = _scan_scripts('<script foo=a"b>x</script>')
     assert len(q1) == 1 and q1[0][1] == "x", q1
-    assert q1[0][0].get("foo") == 'a"b', q1   # R-1 机制钉：unquoted 值照吞引号（审码 1734 建议）
+    assert q1[0][0].get("foo") == 'a"b', q1   # R-1 机制钉：unquoted 值照吞引号（建议）
     q2 = _scan_scripts('<script foo=a"b>x</script >')
     assert len(q2) == 1 and q2[0][1] == "x", q2
     # ⑦ 引号断名（R34-8 降级）：牙在 carriers_red D，本条两边都 []，只钉 body 不变
@@ -1509,7 +1509,7 @@ def test_r32_carriers_red():
     """R32-5 必红载体（浏览器会执行隐藏段→3 段，_exec_script_code 抛）：A </title foo>／
     A2 </title/>／B style RAWTEXT／D <textarea"x"> 标签名吃引号成未知元素／I <!--> 立即闭合。
     R33：删 C2 <!-- x -- >（浏览器不闭合注释＝实绿，移必绿）；加 R1 <script foo=a"b> 未加引号
-    属性值带引号＝真脚本（Chromium 执行）／<!-- x --!>（--!> 闭合）。PoC-A/B/D 是 R31 假绿回归。
+    属性值带引号＝真脚本（Chromium 执行）／<!-- x --!>（--!> 闭合）。PoC-A/B/D 是 R31 误判为通过回归。
     R34-7 R1 叙述更正：外层 <script foo=a"b> 被认出＝3 段，但其 body 是内层那段文本，浏览器
     执行它＝SyntaxError，validate 没有被覆盖——本条牙是「标签有没有被认出」，真覆盖形态见下
     R34-6 第二条。R34-6 加 <textarea<x>（名集去 <）／</div x="><plaintext>">（</ 属性感知）两条。
@@ -1693,7 +1693,7 @@ def test_r25_settimeout_string_rejected(monkeypatch):
 
 def test_r25_coverage_mutations_rejected(monkeypatch):
     """R25-6：C1–C8 八覆盖载体＋R25-2 RULES 写形态三条＋R25-4 拼键/换行两载体，注入真
-    negRe 定义行后各必红（人格亲测现 35passed 落笔后翻红）。每条点名用例（不许写 failed 区间）。
+    negRe 定义行后各必红（亲测现 35passed 落笔后翻红）。每条点名用例（不许写 failed 区间）。
     C1/C2/C3/C4/C8→test_hot_names_not_rebound_anywhere；C5 另→test_negre_definition_real；
     C6/C7/R25-4a/R25-4b→test_hot_identifiers_unique；R25-2c→test_hot_names_not_rebound_anywhere。"""
     import sys
@@ -1746,7 +1746,7 @@ def test_r26_mutations_rejected(monkeypatch):
     """R26-5/R26-6 变异必红（逐条用例名）：D1 for 数组解构头／D2 解构且其后赋值／可选链三载体
     （Object?.assign／window?.validate／this?.["validate"]）注入真 negRe 定义行后→
     test_hot_names_not_rebound_anywhere 红。拼键/计算键（this["val"+"idate"]／window[k]）登账不修
-    （人格 11:28 裁：与别名同类，静态钉上限，只挡手误级），不列必红。"""
+    （裁：与别名同类，静态钉上限，只挡手误级），不列必红。"""
     import sys
     import pytest
     mod = sys.modules[__name__]
@@ -1824,6 +1824,6 @@ def test_destructure_scanner_positive_control():
     #    去 return|else|do|throw →正控1红2绿；去 ?:> →正控2红1绿。
     assert any("validate" in _names_in_pattern(s) for s in _assign_lhs_body("function z(){return[validate]=[f]}"))
     assert any("validate" in _names_in_pattern(s) for s in _assign_lhs_body("c?[validate]=[f]:0"))
-    # R27 第三正控保留（人格 1326／R28-补二统一签名）：var x 声明后换行＋空格＋[validate]=[f]，真重绑非计算属性。
+    # R27 第三正控保留（R28-补二统一签名）：var x 声明后换行＋空格＋[validate]=[f]，真重绑非计算属性。
     #    p=括号下标，回看走空格撞换行 return False⇒不算成员访问⇒检出；删换行 guard（回看跨行）→本断言红。
     assert any("validate" in _names_in_pattern(s) for s in _assign_lhs_body("var x" + chr(10) + " [validate]=[f]"))

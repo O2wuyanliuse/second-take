@@ -30,7 +30,7 @@ ROOT = Path(os.environ.get("SECOND_TAKE_REPO") or
             Path(__file__).resolve().parent.parent)
 
 # 只放这两个：发版提交由 release.py 机械生成，人没什么可核的。
-# 多加一个等于把「内容」也塞进免签白名单——小渊 2026-11-24 明确不许。
+# 多加一个等于把「内容」也塞进免签白名单——明确不许。
 VERSION_FILES = ("VERSION", "latest.json")
 
 FORWARDER = r'''#!/usr/bin/env python3

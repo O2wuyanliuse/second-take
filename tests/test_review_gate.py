@@ -35,7 +35,7 @@ def load(sandbox, review_dir, monkeypatch):
 def receipt(review_dir, head, verdict="通过"):
     review_dir.mkdir(parents=True, exist_ok=True)
     data = {"head": head, "verdict": verdict,
-            "implementer": "WB", "reviewer": "小渊"}
+            "implementer": "impl", "reviewer": "rev"}
     (review_dir / (head + ".json")).write_text(
         json.dumps(data, ensure_ascii=False), encoding="utf-8")
     return data
@@ -62,7 +62,7 @@ def test_ancestor_with_only_version_files_passes(sandbox, tmp_path, monkeypatch)
 
 
 def test_ancestor_with_third_file_is_rejected(sandbox, tmp_path, monkeypatch):
-    """小渊点名要的那条：往发版提交里塞第三个文件，必须被拒。"""
+    """点名要的那条：往发版提交里塞第三个文件，必须被拒。"""
     mod = load(sandbox, tmp_path / "review", monkeypatch)
     write(sandbox, "a.py", "print(1)\n")
     base = commit(sandbox, "A")
@@ -109,7 +109,7 @@ def test_sign_refuses_same_person(sandbox, tmp_path, monkeypatch):
     mod = load(sandbox, tmp_path / "review", monkeypatch)
     write(sandbox, "a.py", "print(1)\n")
     commit(sandbox, "A")
-    rc = mod.main(["sign", "--implementer", "WB", "--reviewer", "wb"])
+    rc = mod.main(["sign", "--implementer", "impl", "--reviewer", "IMPL"])
     assert rc == 1, "同名（大小写不同也算）必须拒签"
     assert not (tmp_path / "review").exists() or not list(
         (tmp_path / "review").glob("*.json"))

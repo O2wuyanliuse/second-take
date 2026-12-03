@@ -113,7 +113,7 @@ def load_release_in(root):
 def test_commit_failure_does_not_drop_previous_commit(sandbox):
     """commit 失败时只还原文件字节，不许 reset 掉**上一个**提交。
 
-    2026-11-23 小渊在工作区副本里撞到过：钩子一红，HEAD 从 49435f0 掉到 3bac61a，
+    2026-11-23 在工作区副本里复现过：钩子一红，HEAD 从 49435f0 掉到 3bac61a，
     撤掉的是一个与本次发版无关的提交。真实仓库那次只是恰好没走这条分支。
     """
     copy_into(sandbox, "tools/release.py")

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""尺子：白名单与 export-ignore 不许再打架（2026-11-25 外援复审 R5-1）。
+"""尺子：白名单与 export-ignore 不许再打架（2026-11-25 外部评审复审 R5-1）。
 
 来由：0.4.x 的包带了两份本不该带的 `Agent框架/` 文件。当时两条路并存——
 `.gitattributes` 里 export-ignore、`publish_manifest.txt` 里不在清单——而没人查两边

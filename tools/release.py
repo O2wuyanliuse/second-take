@@ -287,7 +287,7 @@ def write_all(new: str, date: str, channel: str, severity: str, latest_old: dict
     except Exception as e:
         sh("git", "tag", "-d", tag)
         # 只有**这次**的提交真的成功了，才撤销 HEAD~1。commit 失败时撤 HEAD~1，
-        # 撤掉的是上一个与本次无关的提交——2026-11-23 小渊在工作区副本里撞到过
+        # 撤掉的是上一个与本次无关的提交——2026-11-23 在工作区副本里复现过
         # （HEAD 从 49435f0 掉到 3bac61a），真实仓库只是恰好没走到这条分支。
         if committed:
             sh("git", "reset", "--soft", "HEAD~1")

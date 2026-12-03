@@ -51,7 +51,7 @@ def test_valid_choice_reads_back(sandbox):
 
 
 def test_load_config_bad_json_is_valueerror(sandbox):
-    """人格§六①：坏 JSON → ValueError（JSONDecodeError 是其子类），CLI rc=1 不崩。"""
+    """§六①：坏 JSON → ValueError（JSONDecodeError 是其子类），CLI rc=1 不崩。"""
     copy_into(sandbox, "tools/_config.py")
     write(sandbox, "config.local.json", "{oops\n")
     with pytest.raises(ValueError):
@@ -62,7 +62,7 @@ def test_load_config_bad_json_is_valueerror(sandbox):
 
 
 def test_load_config_top_array_is_valueerror(sandbox):
-    """人格§六①：顶层数组（非 dict）→ ValueError，CLI rc=1 不崩。"""
+    """§六①：顶层数组（非 dict）→ ValueError，CLI rc=1 不崩。"""
     copy_into(sandbox, "tools/_config.py")
     write(sandbox, "config.local.json", "[1, 2]\n")
     with pytest.raises(ValueError):
@@ -73,7 +73,7 @@ def test_load_config_top_array_is_valueerror(sandbox):
 
 
 def test_aspect_numeric_value_is_red(sandbox):
-    """人格§六①：画幅键是数字（9216）→ parse_aspect ValueError，CLI rc=1 不崩。"""
+    """§六①：画幅键是数字（9216）→ parse_aspect ValueError，CLI rc=1 不崩。"""
     copy_into(sandbox, "tools/_config.py")
     write(sandbox, "config.local.json", '{"%s": 9216}\n' % _config.ASPECT_KEY)
     with pytest.raises(ValueError):
@@ -189,7 +189,7 @@ def test_e0_gate_missing_config_exit_is_hint_not_green(sandbox):
 
 
 def test_e0_gate_block_ignores_line_prefix(monkeypatch):
-    """R-11 F2／审码 R-2：--gate 阻断由结构化 rc 决定，与文案前缀无关。
+    """R-11 F2／R-2：--gate 阻断由结构化 rc 决定，与文案前缀无关。
 
     把 aspect_lines monkeypatch 成 (1, ['X 前缀随你改'])（无 ✗），走 main(['--gate'])
     仍须 rc=1。若 main 改回反推 ✗ 前缀，这条红——钉住结构化接线不退化。
@@ -205,7 +205,7 @@ def test_e0_gate_block_ignores_line_prefix(monkeypatch):
 
 
 def test_e0_aspect_lines_missing_config_is_hint(monkeypatch):
-    """人格§六②：画幅出口不在（_config None）→ rc=2 提示，不算绿（0）。"""
+    """§六②：画幅出口不在（_config None）→ rc=2 提示，不算绿（0）。"""
     import importlib.util
     spec = importlib.util.spec_from_file_location("_e0_noconfig", REPO / "gate" / "_e0.py")
     mod = importlib.util.module_from_spec(spec)

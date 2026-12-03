@@ -134,7 +134,7 @@ def render(root: Path) -> list:
             lines.append("　%d. %s（%s）→ %s" % (i, title, why, how))
     else:
         lines.append("要注意：暂时没有发现错位或缺前置。")
-    lines.append("下一步：① 放原文进 workspace/input/ ② 对 AI 说「按 E0 开工」 ③ 只想看看就说「跑一段样例」")
+    lines.append("下一步：① 放原文进 workspace/input/ ② 对 AI 说「按 E0 开工」（E0 会把 input/ 原文落一份到 00_原著/ 并登记投喂台账，覆盖率在这一步之后才涨） ③ 只想看看就说「跑一段样例」")
     lines.append("证据：python tools/evidence.py（结果在 reports/evidence.md）")
     return lines
 
